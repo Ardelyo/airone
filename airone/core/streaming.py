@@ -93,7 +93,7 @@ class StreamManifest:
             window_size=data["window_size"],
             window_count=data["window_count"],
         )
-        for wd in data.get("windows", []):
+        for wd in data["windows"]:
             manifest.windows.append(WindowRecord(**wd))
         return manifest
 
@@ -198,11 +198,7 @@ class StreamingCompressor:
 
         with atomic_write(output_path) as out:
             for i, record in enumerate(manifest.windows):
-                window_bytes = stream_data[
-                    record.stream_offset:
-                    record.stream_offset + record.compressed_size
-                ]
-                decompressed = self._decompress_window(window_bytes, record)
+                decompressed = self._decompress_window(stream_data, record)
 
                 out.write(decompressed)
                 bytes_written += len(decompressed)
@@ -213,6 +209,13 @@ class StreamingCompressor:
                         manifest.window_count,
                         bytes_written / max(manifest.total_original_size, 1),
                     )
+
+            # The window hashes cannot reveal a missing window
+            if (
+                len(manifest.windows) != manifest.window_count
+                or bytes_written != manifest.total_original_size
+            ):
+                raise DecompressionError("The stream is damaged: windows are missing.")
 
         return bytes_written
 
@@ -234,19 +237,19 @@ class StreamingCompressor:
             )
 
         record = manifest.windows[window_index]
-        window_bytes = stream_data[
-            record.stream_offset:
-            record.stream_offset + record.compressed_size
-        ]
-        return self._decompress_window(window_bytes, record)
+        return self._decompress_window(stream_data, record)
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _decompress_window(self, window_bytes: bytes, record: WindowRecord) -> bytes:
+    def _decompress_window(self, stream_data: bytes, record: WindowRecord) -> bytes:
         """Decompress one window and check it against its stored hash."""
         try:
+            window_bytes = stream_data[
+                record.stream_offset:
+                record.stream_offset + record.compressed_size
+            ]
             data = self._codec.decompress(window_bytes, {})
         except Exception as exc:
             raise DecompressionError(
@@ -317,10 +320,13 @@ class StreamingCompressor:
                     f"Not a streaming .air file: {input_path}"
                 )
             manifest_len   = int.from_bytes(f.read(8), "big")
-            manifest_bytes = f.read(manifest_len)
-            stream_data    = f.read()
+            content        = f.read()
 
-        manifest = StreamManifest.from_json(
-            manifest_bytes.decode("utf-8")
-        )
+        stream_data = content[manifest_len:]
+        try:
+            manifest = StreamManifest.from_json(
+                content[:manifest_len].decode("utf-8")
+            )
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+            raise DecompressionError("The stream manifest is damaged.") from exc
         return manifest, stream_data

@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" />
-  <img src="https://img.shields.io/badge/tests-206%20passing-brightgreen.svg" />
+  <img src="https://img.shields.io/badge/tests-215%20passing-brightgreen.svg" />
   <img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" />
   <img src="https://img.shields.io/badge/license-MIT-green.svg" />
   <img src="https://img.shields.io/badge/lossless-100%25-brightgreen.svg" />
@@ -30,7 +30,7 @@
 | Similar files (delta) | DeltaEncoder | **11.95×** (91.6% savings) | 130ms |
 | 10MB stream (4MB window) | StreamingCompressor | **10.18×** | 7.3s |
 
-> **All results verified lossless. 206 tests passing.**
+> **All results verified lossless. 215 tests passing.**
 
 ---
 
@@ -176,7 +176,7 @@ airone/
 │   ├── core/                   # Streaming, file format, verification
 │   ├── orchestrator/           # Pipeline orchestrator
 │   └── strategy/               # Strategy registry & selector
-├── tests/                      # 206 tests across all modules
+├── tests/                      # 215 tests across all modules
 ├── scripts/                    # Benchmark & utility scripts
 ├── results/                    # Benchmark output (JSON, CSV)
 ├── examples/                   # Usage examples

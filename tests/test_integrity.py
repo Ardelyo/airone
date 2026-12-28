@@ -6,6 +6,7 @@ import io
 import json
 import os
 import random
+import shutil
 import stat
 import struct
 import warnings
@@ -174,6 +175,7 @@ def test_atomic_write_names_the_output_when_the_folder_is_missing(tmp_path):
 
 
 def _failing_open(error_number):
+    """open() that cannot create the temporary file next to the output."""
     real_open = open
 
     def fake(path, mode="r", *args, **kwargs):
@@ -209,6 +211,76 @@ def test_atomic_write_to_a_file_that_cannot_be_swapped(tmp_path, monkeypatch):
     def busy(source, target):
         raise OSError(errno.EBUSY, "Device or resource busy", source)
     monkeypatch.setattr(os, "replace", busy)
+    with atomic_write(tmp_path / "out") as fh:
+        fh.write(b"new")
+    assert (tmp_path / "out").read_bytes() == b"new"
+    assert os.listdir(tmp_path) == ["out"]
+
+
+@pytest.mark.parametrize("error_number", [errno.EBUSY, errno.EPERM])
+@pytest.mark.parametrize("fails_on", ["backup", "copy"])
+def test_failed_copy_into_place_keeps_the_old_file(tmp_path, monkeypatch, error_number, fails_on):
+    (tmp_path / "out").write_bytes(b"old content")
+    real_copy = shutil.copyfile
+
+    def refuse(source, target):
+        raise OSError(error_number, os.strerror(error_number), source)
+
+    def full_disk(source, target):
+        copying_result = os.path.basename(target) == "out" and not source.endswith(".old")
+        if (fails_on == "copy") == copying_result:
+            real_copy(source, target)
+            with open(target, "r+b") as fh:
+                fh.truncate(2)
+            raise OSError(errno.ENOSPC, "No space left on device")
+        return real_copy(source, target)
+
+    monkeypatch.setattr(os, "replace", refuse)
+    monkeypatch.setattr(shutil, "copyfile", full_disk)
+    with pytest.raises(OSError):
+        with atomic_write(tmp_path / "out") as fh:
+            fh.write(b"new content")
+    assert (tmp_path / "out").read_bytes() == b"old content"
+    assert os.listdir(tmp_path) == ["out"]
+
+
+def test_failure_in_a_folder_that_refuses_new_files_keeps_the_old_file(tmp_path, monkeypatch):
+    (tmp_path / "out").write_bytes(b"old")
+    monkeypatch.setattr("builtins.open", _failing_open(errno.EACCES))
+    with pytest.raises(RuntimeError):
+        with atomic_write(tmp_path / "out") as fh:
+            fh.write(b"half")
+            raise RuntimeError
+    monkeypatch.undo()
+    assert (tmp_path / "out").read_bytes() == b"old"
+
+
+def test_disk_full_in_a_folder_that_refuses_new_files_keeps_the_old_file(tmp_path, monkeypatch):
+    (tmp_path / "out").write_bytes(b"old content")
+    real_copy = shutil.copyfile
+
+    def full_disk(source, target):
+        real_copy(source, target)
+        if os.path.basename(target) == "out" and not source.endswith(".old"):
+            with open(target, "r+b") as fh:
+                fh.truncate(2)
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr("builtins.open", _failing_open(errno.EACCES))
+    monkeypatch.setattr(shutil, "copyfile", full_disk)
+    with pytest.raises(OSError):
+        with atomic_write(tmp_path / "out") as fh:
+            fh.write(b"new content")
+    monkeypatch.undo()
+    assert (tmp_path / "out").read_bytes() == b"old content"
+
+
+def test_atomic_write_survives_a_refused_chmod(tmp_path, monkeypatch):
+    (tmp_path / "out").write_bytes(b"old")
+
+    def refuse(path, mode):
+        raise PermissionError(errno.EPERM, "Operation not permitted")
+    monkeypatch.setattr(os, "chmod", refuse)
     with atomic_write(tmp_path / "out") as fh:
         fh.write(b"new")
     assert (tmp_path / "out").read_bytes() == b"new"
@@ -429,3 +501,35 @@ def test_damaged_stream_is_rejected_and_keeps_existing_output(tmp_path):
     assert (tmp_path / "out").read_bytes() == b"old"
     with pytest.raises(AirOneError):
         stream.decompress_window(str(tmp_path / "s.air"), 2)
+
+
+def test_no_flipped_bit_in_a_stream_gives_wrong_output(tmp_path):
+    data = bytes(range(256)) * 3
+    (tmp_path / "in").write_bytes(data)
+    stream = StreamingCompressor(window_size=512)
+    stream.compress_file(str(tmp_path / "in"), str(tmp_path / "s.air"))
+    blob = (tmp_path / "s.air").read_bytes()
+    for bit in range(len(blob) * 8):
+        damaged = bytearray(blob)
+        damaged[bit // 8] ^= 1 << (bit % 8)
+        (tmp_path / "bad.air").write_bytes(damaged)
+        (tmp_path / "out").write_bytes(b"old")
+        try:
+            stream.decompress_file(str(tmp_path / "bad.air"), str(tmp_path / "out"))
+        except AirOneError:
+            assert (tmp_path / "out").read_bytes() == b"old"
+        else:
+            assert (tmp_path / "out").read_bytes() == data, f"bit {bit}"
+
+
+def test_stream_with_a_missing_window_is_rejected(tmp_path):
+    (tmp_path / "in").write_bytes(bytes(range(256)) * 4)
+    stream = StreamingCompressor(window_size=512)
+    stream.compress_file(str(tmp_path / "in"), str(tmp_path / "s.air"))
+    manifest, data = stream._unpackage(str(tmp_path / "s.air"))
+    del manifest.windows[-1]
+    text = manifest.to_json().encode()
+    (tmp_path / "s.air").write_bytes(b"AIRSTREAM1" + len(text).to_bytes(8, "big") + text + data)
+    with pytest.raises(AirOneError, match="missing"):
+        stream.decompress_file(str(tmp_path / "s.air"), str(tmp_path / "out"))
+    assert not (tmp_path / "out").exists()

@@ -122,4 +122,4 @@ Semua tes lulus di Python 3.9 dan 3.13, wheel terpasang dan bekerja di luar repo
 - File lama tanpa hash tidak boleh menimpa file lain yang isinya berbeda.
 - `StreamingCompressor` ikut dibenahi, karena README menjanjikan pengecekan untuk semua file `.air`.
 
-Belum dikerjakan: langkah `ruff` dan batas cakupan tes 80% di CI masih merah (80 catatan ruff, cakupan 68%). Keduanya sudah begitu sebelum tahap ini.
+Belum dikerjakan: langkah `ruff` dan batas cakupan tes 80% di CI masih merah (78 catatan ruff, cakupan 69%). Keduanya sudah begitu sebelum tahap ini.

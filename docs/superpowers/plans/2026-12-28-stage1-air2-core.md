@@ -48,6 +48,7 @@ core/src/recipe.rs     perintah resep: tulis, baca, periksa batas
 core/src/rebuild.rs    bangun ulang satu grup
 core/src/scan.rs       cari aliran di dalam byte
 core/src/plan.rs       tentukan isi satu grup, hemat memori
+core/src/emit.rs       bagi aliran ke jalur dan susun resepnya
 core/src/unwrap.rs     bongkar DEFLATE, PNG, JPEG secara paralel
 core/src/jpeg.rs       panggilan ke Lepton dan jatah memorinya
 core/src/pack.rs       alur membungkus
@@ -60,53 +61,53 @@ airone/core/air2.py    satu-satunya tempat Python memanggil airone_core
 
 ### Task 1: Kerangka dan pustaka salinan
 
-**Produces:** `preflate_rs::RecreateLimits { max_output, max_blocks }`, `RecreateStreamProcessor::recompress_limited(&mut self, plain: &[u8], corrections: &[u8], limits) -> Result<Vec<u8>>`; `cargo test` jalan di `core/`.
+**Produces:** `RecreateStreamProcessor::recompress_limited(&mut self, plain: &[u8], corrections: &[u8], max_output: usize) -> Result<Vec<u8>>`; `cargo test` jalan di `core/`.
 
-- [ ] Salin kedua pustaka dalam commit tersendiri tanpa perubahan, supaya perubahannya terlihat di commit berikutnya
-- [ ] Tes: resep berisi 100.000 blok kosong ditolak; parameter di luar batas ditolak; setiap parameter hasil penaksir kembali sama
-- [ ] Ganti `cabac` dan `bitcode`, tambah batas, buang `git-version`
-- [ ] Tes bawaan pustaka tetap lulus; tulis `THIRD_PARTY.md`; commit
+- [x] Salin kedua pustaka dalam commit tersendiri tanpa perubahan, supaya perubahannya terlihat di commit berikutnya
+- [x] Tes: resep berisi 100.000 blok kosong ditolak; parameter di luar batas ditolak; setiap parameter hasil penaksir kembali sama
+- [x] Ganti `cabac` dan `bitcode`, tambah batas, buang `git-version`
+- [x] Tes bawaan pustaka tetap lulus; tulis `THIRD_PARTY.md`; commit
 
 ### Task 2: Wadah
 
 **Produces:** `pack::pack(src: &mut dyn Read, size: u64, out: &mut dyn Write, mode: Mode, progress: &mut dyn FnMut(u64) -> Result<()>) -> Result<PackSummary>`, `unpack::unpack(src: &mut dyn Read, out: &mut dyn Write, max_output: Option<u64>, progress) -> Result<u64>`, `unpack::info`.
 
-- [ ] Tes: 0 byte, 1 byte, 4 MB ± 1, 70 MB kembali persis lewat RAW
-- [ ] Tes: balik setiap bit file kecil, potong di setiap posisi, tambah byte di belakang → selalu kesalahan
-- [ ] Tes: ukuran sumber tidak sama dengan yang dijanjikan → kesalahan
-- [ ] Implementasi, commit
+- [x] Tes: 0 byte, 1 byte, 4 MB ± 1, 70 MB kembali persis lewat RAW
+- [x] Tes: balik setiap bit file kecil, potong di setiap posisi, tambah byte di belakang → selalu kesalahan
+- [x] Tes: ukuran sumber tidak sama dengan yang dijanjikan → kesalahan
+- [x] Implementasi, commit
 
 ### Task 3: DEFLATE
 
-- [ ] Tes bolak-balik: zlib level 0–9, ZIP (data descriptor, bersandi, ZIP64, bersarang 6 lapis), PDF, GZIP beberapa anggota, aliran terpotong
-- [ ] Tes: isi 70 MB rasio 1.000:1, tanpa kompresi, dan rusak di tengah
-- [ ] Tes: aliran yang gagal dibangun ulang disimpan apa adanya dan file tetap sah
-- [ ] Implementasi `scan`, `plan`, `unwrap`, `rebuild`; commit
+- [x] Tes bolak-balik: zlib level 0–9, ZIP (data descriptor, bersandi, ZIP64, bersarang 6 lapis), PDF, GZIP beberapa anggota, aliran terpotong
+- [x] Tes: isi 70 MB rasio 1.000:1, tanpa kompresi, dan rusak di tengah
+- [x] Tes: aliran yang gagal dibangun ulang disimpan apa adanya dan file tetap sah
+- [x] Implementasi `scan`, `plan`, `unwrap`, `rebuild`; commit
 
 ### Task 4: JPEG dan PNG
 
-- [ ] Tes bolak-balik: JPEG dasar, progresif, abu-abu, terpotong, dengan sampah di belakang; PNG satu dan banyak IDAT, CRC salah, Adler salah
-- [ ] Implementasi, commit
+- [x] Tes bolak-balik: JPEG dasar, progresif, abu-abu, terpotong, dengan sampah di belakang; PNG satu dan banyak IDAT, CRC salah, Adler salah
+- [x] Implementasi, commit
 
 ### Task 5: Masukan musuh dan file acuan
 
-- [ ] Tes: setiap batas di tabel dilanggar satu per satu dengan hash yang sah → ditolak
-- [ ] Tes: 20.000 mutasi acak pada resep dan jalur dengan hash dibetulkan → tidak pernah panic keluar, macet, atau melewati batas memori
-- [ ] Simpan file acuan `.air` kecil di `core/tests/golden/` dan tes bahwa semuanya terbuka; commit
+- [x] Tes: setiap batas di tabel dilanggar satu per satu dengan hash yang sah → ditolak
+- [x] Tes: 20.000 mutasi acak pada resep dan jalur dengan hash dibetulkan → tidak pernah panic keluar, macet, atau melewati batas memori
+- [x] Simpan file acuan `.air` kecil di `core/tests/golden/` dan tes bahwa semuanya terbuka; commit
 
 ### Task 6: Sambungan Python
 
 **Produces:** `airone_core.pack(src, out, mode, progress)`, `unpack(src, out, max_output, progress)`, `info(src)`, `supports(src)`; `airone.core.air2`; `AirOneConfig.mode`, `AirOneConfig.max_output`; `airone compress --mode`, `airone decompress --max-output`.
 
-- [ ] Tes Python: keempat jenis file lewat API dan CLI; tanpa inti ada peringatan dan jalur v1 dipakai; membuka AIR2 tanpa inti gagal dengan pesan jelas; AIR1 dan AIRSTREAM1 tetap terbuka lewat `decompress_file`; kesalahan inti tidak diam-diam pindah ke v1; ruang disk kurang; `max_output`
-- [ ] Implementasi, GUI, commit
+- [x] Tes Python: keempat jenis file lewat API dan CLI; tanpa inti ada peringatan dan jalur v1 dipakai; membuka AIR2 tanpa inti gagal dengan pesan jelas; AIR1 dan AIRSTREAM1 tetap terbuka lewat `decompress_file`; kesalahan inti tidak diam-diam pindah ke v1; ruang disk kurang; `max_output`
+- [x] Implementasi, GUI, commit
 
 ### Task 7: CI dan rilis
 
-- [ ] Job `core`: `cargo test` dan wheel di Linux x64/ARM64, Windows x64, macOS ARM64/x64; setiap platform membuka file buatan platform lain
-- [ ] Workflow rilis: saat pemilik menerbitkan rilis, wheel dan SHA-256 dilampirkan; commit
+- [x] Job `core`: `cargo test` dan wheel di Linux x64/ARM64, Windows x64, macOS ARM64/x64; setiap platform membuka file buatan platform lain
+- [x] Workflow rilis: saat pemilik menerbitkan rilis, wheel dan SHA-256 dilampirkan; commit
 
 ### Task 8: Ukur dan tinjau
 
-- [ ] Skrip ukur korpus; README dan CHANGELOG memakai angka yang terukur
-- [ ] Peninjauan segar atas seluruh cabang; perbaiki; push
+- [x] Skrip ukur korpus; README dan CHANGELOG memakai angka yang terukur
+- [x] Peninjauan segar atas seluruh cabang; perbaiki; push

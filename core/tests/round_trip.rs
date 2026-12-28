@@ -142,6 +142,14 @@ fn long_streams() {
 }
 
 #[test]
+fn long_stream_without_compression() {
+    let noise = Random(17).bytes(70 * MIB);
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::none());
+    std::io::Write::write_all(&mut encoder, &noise).unwrap();
+    round_trip(&encoder.finish().unwrap());
+}
+
+#[test]
 fn many_large_streams() {
     let mut random = Random(11);
     let texts: Vec<_> = (0..8).map(|i| random.text((5 + i) * MIB)).collect();

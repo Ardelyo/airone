@@ -385,3 +385,68 @@ fn long_stream(
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::unwrap::ItemKind;
+
+    /// The checks before a group is written have to catch mistakes of the libraries.
+    #[test]
+    fn a_stream_that_is_not_rebuilt_is_copied() {
+        let text: Vec<u8> = (0..900)
+            .flat_map(|i| format!("line {i} of {}\n", i * i).into_bytes())
+            .collect();
+        let mut source = b"PK\x03\x04".to_vec();
+        let mut items = Vec::new();
+        for _ in 0..3 {
+            let mut encoder =
+                flate2::write::DeflateEncoder::new(Vec::new(), flate2::Compression::default());
+            encoder.write_all(&text).unwrap();
+            let stream = encoder.finish().unwrap();
+            let start = source.len();
+            source.extend_from_slice(&stream);
+            let node = plan::Node {
+                range: start..source.len(),
+                kind: plan::NodeKind::Deflate {
+                    adler: false,
+                    png: None,
+                    lane: 1,
+                    content: text.clone(),
+                    children: Vec::new(),
+                },
+            };
+            items.extend(unwrap::unwrap_all(vec![node], &source));
+        }
+        assert_eq!(items.len(), 3);
+        let ItemKind::Deflate { content, .. } = &mut items[1].kind else {
+            unreachable!();
+        };
+        content[500] ^= 1;
+
+        let mut out = Vec::new();
+        let mut writer = Writer {
+            output: Output {
+                out: &mut out,
+                original_size: source.len() as u64,
+                held: Some(Vec::new()),
+                position: HEADER_LEN as u64,
+                max_content: 0,
+            },
+            level: 1,
+            pool: thread_pool().unwrap(),
+            rebuilder: Rebuilder::default(),
+            groups: Vec::new(),
+        };
+        writer.group(&source, items, 0).unwrap();
+        let sha256 = Sha256::digest(&source).into();
+        let groups = std::mem::take(&mut writer.groups);
+        writer.output.finish(&groups, &sha256).unwrap();
+
+        let info = crate::info(&mut &out[..]).unwrap();
+        assert_eq!(info.lanes[1].0, 2 * text.len() as u64);
+        let mut restored = Vec::new();
+        crate::unpack(&mut &out[..], &mut restored, None, &mut |_, _| Ok(())).unwrap();
+        assert!(restored == source);
+    }
+}

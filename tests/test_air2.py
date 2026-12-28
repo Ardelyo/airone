@@ -106,6 +106,71 @@ def test_round_trip(tmp_path, name, mode):
     assert restored.read_bytes() == source.read_bytes()
 
 
+def round_trip(data):
+    packed, restored = io.BytesIO(), io.BytesIO()
+    air2.airone_core.pack(io.BytesIO(data), len(data), packed)
+    packed.seek(0)
+    air2.airone_core.unpack(packed, restored)
+    assert restored.getvalue() == data
+    packed.seek(0)
+    return air2.airone_core.info(packed)
+
+
+@needs_core
+@pytest.mark.parametrize("level", range(10))
+def test_every_way_to_compress_with_zlib(level):
+    for strategy in range(5):  # default, filtered, Huffman only, RLE, fixed codes
+        for window, memory in [(31, 8), (31, 9), (25, 1)]:
+            encoder = zlib.compressobj(level, zlib.DEFLATED, window, memory, strategy)
+            data = encoder.compress(TEXT[:50_000])
+            data += encoder.flush(zlib.Z_SYNC_FLUSH) + encoder.compress(TEXT[50_000:])
+            round_trip(data + encoder.flush())
+
+
+class _Unseekable(io.RawIOBase):
+    """Makes zipfile write the sizes after the data instead of before it."""
+
+    def __init__(self):
+        self.data = b""
+
+    def writable(self):
+        return True
+
+    def write(self, data):
+        self.data += bytes(data)
+        return len(data)
+
+
+@needs_core
+def test_unusual_zip_files():
+    streamed = _Unseekable()
+    with zipfile.ZipFile(streamed, "w", zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr("a.xml", TEXT)
+        archive.writestr("b.xml", TEXT)
+    assert round_trip(streamed.data)["lanes"][2][0] == 2 * len(TEXT)
+
+    large = io.BytesIO()
+    with zipfile.ZipFile(large, "w", zipfile.ZIP_DEFLATED) as archive:
+        with archive.open("a.xml", "w", force_zip64=True) as member:
+            member.write(TEXT)
+    assert round_trip(large.getvalue())["lanes"][2][0] == len(TEXT)
+
+    # Encrypted data is not DEFLATE data, whatever the method says
+    encrypted = bytearray(make_zip())
+    encrypted[6] |= 1
+    encrypted[60:2000] = os.urandom(1940)
+    round_trip(bytes(encrypted))
+
+    for method in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+        round_trip(make_zip(method))
+
+
+@needs_core
+def test_gzip_with_several_members():
+    member = gzip.compress(TEXT, mtime=0)
+    assert round_trip(member * 3 + b"rest")["lanes"][1][0] == 3 * len(TEXT)
+
+
 @needs_core
 def test_file_type_comes_from_the_content(tmp_path):
     for name, data, expected in [

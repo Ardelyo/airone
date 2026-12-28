@@ -7,6 +7,13 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ## [Unreleased]
 
+### Added
+- **AIR2 format for PDF, ZIP, Office, GZIP and JPEG files.** On 190 public files (195 MB) the result was 66.6% of the original size, or 61.8% with `--mode small`; before it was 87.4%. Every part is rebuilt and compared before it is written. The format is specified in `docs/format/air2.md`.
+- The Rust core in `core/`, an optional package that reads and writes AIR2. Without it, these files are compressed as before, with a warning.
+- `airone compress --mode small`, and `airone decompress --max-output BYTES` for files from strangers.
+- `airone decompress` also opens files written by `StreamingCompressor`.
+- The progress bar shows the real progress of AIR2 files.
+
 ### Fixed
 - **Files that could not be opened again.** `.air` files written with the gradient, Brotli or LZMA strategy did not record their strategy, so decompressing failed. Existing files of this kind open again.
 - **Gradient files that opened on one computer only.** The strategy redraws the PNG, and the resulting bytes depend on the installed zlib. New files no longer use it; older ones still open.

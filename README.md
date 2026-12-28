@@ -32,6 +32,25 @@
 
 > **All results verified lossless. 215 tests passing.**
 
+### PDF, ZIP, Office, GZIP and JPEG files (AIR2)
+
+These files are compressed inside, so ZIP or ZSTD cannot make them much smaller. AirOne takes the inner compression apart, stores the content with a stronger codec, and rebuilds the original bit for bit when the file is opened.
+
+Size after compression, as a share of the original (190 public files, 195 MB, all restored bit for bit):
+
+| Files | AirOne before | `standard` | `small` |
+|---|---:|---:|---:|
+| PDF (69) | 80.8% | 68.7% | 64.9% |
+| DOCX (25) | 81.6% | 66.7% | 61.6% |
+| PPTX (25) | 86.0% | 65.9% | 62.6% |
+| XLSX (25) | 88.2% | 59.0% | 49.4% |
+| ZIP, JAR, WHL (14) | 94.3% | 61.1% | 54.9% |
+| JPEG (25) | 98.0% | 81.5% | 81.5% |
+| GZIP (6) | 99.5% | 92.5% | 86.1% |
+| **All (190, with one PNG)** | **87.4%** | **66.6%** | **61.8%** |
+
+On 4 cores, `standard` compressed 4.7 MB/s and `small` 1.3 MB/s; both opened at about 16 MB/s. That is slower than unzip, so AIR2 saves time only when the connection is slow. Six of the 190 files were up to 2% larger than before with `standard`. Results per file: [stage1_measurements.tsv](docs/research/air2/data/stage1_measurements.tsv). The format is described in [air2.md](docs/format/air2.md).
+
 ---
 
 ## Architecture
@@ -52,6 +71,7 @@ AirOne v1.0
 ├── Core
 │   ├── Streaming           Window-based O(1) memory compression for huge files
 │   ├── File Format         .air container (msgpack header + zstd body)
+│   ├── AIR2                PDF, ZIP, Office, GZIP, JPEG — Rust core in core/
 │   └── Verification        Lossless round-trip checking
 └── CLI                     click-based command line interface
 ```
@@ -76,6 +96,14 @@ pip install ".[ml]"
 pip install -e ".[dev]"
 ```
 
+The AIR2 format for PDF, ZIP, Office, GZIP and JPEG files needs the Rust core. Download the wheel for your system from [Releases](https://github.com/Ardelyo/airone/releases) and install it with `pip install <file>.whl`. If there is no release yet, build it with [Rust](https://rustup.rs) 1.99.1 or newer:
+
+```bash
+pip install ./core
+```
+
+Without the core, AirOne still compresses these files the old way and tells you so. It cannot open AIR2 files then.
+
 ---
 
 ## Quick Start
@@ -86,8 +114,14 @@ pip install -e ".[dev]"
 # Compress a file
 airone compress document.pdf -o document.pdf.air
 
+# Smaller, but takes several times longer to compress (PDF, ZIP, Office, GZIP, JPEG)
+airone compress slides.pptx --mode small
+
 # Decompress
 airone decompress document.pdf.air -o restored.pdf
+
+# A file from a stranger: refuse it if the original is larger than 1 GB
+airone decompress unknown.zip.air --max-output 1000000000
 
 # Analyse without compressing
 airone analyze document.pdf
@@ -145,6 +179,9 @@ pytest tests/ --cov=airone --cov-report=html
 
 # Just one module
 pytest tests/test_lsh_similarity.py -v
+
+# The Rust core
+cd core && cargo test --release
 ```
 
 ---
@@ -176,6 +213,7 @@ airone/
 │   ├── core/                   # Streaming, file format, verification
 │   ├── orchestrator/           # Pipeline orchestrator
 │   └── strategy/               # Strategy registry & selector
+├── core/                       # Rust core for the AIR2 format
 ├── tests/                      # 215 tests across all modules
 ├── scripts/                    # Benchmark & utility scripts
 ├── results/                    # Benchmark output (JSON, CSV)

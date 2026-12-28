@@ -6,7 +6,9 @@
 
 use crate::{
     cabac_codec::{decode_difference, encode_difference},
-    deflate::deflate_constants::{CODETREE_CODE_COUNT, TREE_CODE_ORDER_TABLE},
+    deflate::deflate_constants::{
+        CODETREE_CODE_COUNT, LITLENDIST_CODE_COUNT, TREE_CODE_ORDER_TABLE,
+    },
     deflate::deflate_token::TokenFrequency,
     deflate::{
         huffman_calc::{HufftreeBitCalc, calc_bit_lengths},
@@ -106,25 +108,27 @@ pub fn recreate_tree_for_block<D: PredictionDecoder>(
 
     let mut bit_lengths = calc_bit_lengths(huffcalc, &freq.literal_codes, 15);
 
-    bit_lengths.resize(
-        codec.decode_correction_diff(
-            CodecCorrection::LiteralCountCorrection,
-            bit_lengths.len() as u32,
-        ) as usize,
-        0,
-    );
+    let literal_count = codec.decode_correction_diff(
+        CodecCorrection::LiteralCountCorrection,
+        bit_lengths.len() as u32,
+    ) as usize;
+    if !(257..=LITLENDIST_CODE_COUNT).contains(&literal_count) {
+        return err_exit_code(ExitCode::RecompressFailed, "Invalid literal count");
+    }
+    bit_lengths.resize(literal_count, 0);
 
     result.num_literals = bit_lengths.len();
 
     let mut distance_code_lengths = calc_bit_lengths(huffcalc, &freq.distance_codes, 15);
 
-    distance_code_lengths.resize(
-        codec.decode_correction_diff(
-            CodecCorrection::DistanceCountCorrection,
-            distance_code_lengths.len() as u32,
-        ) as usize,
-        0,
-    );
+    let distance_count = codec.decode_correction_diff(
+        CodecCorrection::DistanceCountCorrection,
+        distance_code_lengths.len() as u32,
+    ) as usize;
+    if !(1..=32).contains(&distance_count) {
+        return err_exit_code(ExitCode::RecompressFailed, "Invalid distance count");
+    }
+    distance_code_lengths.resize(distance_count, 0);
 
     result.num_dist = distance_code_lengths.len();
 
@@ -144,6 +148,9 @@ pub fn recreate_tree_for_block<D: PredictionDecoder>(
         tc_code_tree_len as u32,
     ) as usize;
 
+    if !(4..=CODETREE_CODE_COUNT).contains(&tc_code_tree_len) {
+        return err_exit_code(ExitCode::RecompressFailed, "Invalid code length count");
+    }
     result.num_code_lengths = tc_code_tree_len;
 
     // resize so that when we walk through in TREE_CODE_ORDER_TABLE order, we

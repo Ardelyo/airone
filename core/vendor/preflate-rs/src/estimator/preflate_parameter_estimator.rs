@@ -4,8 +4,6 @@
  *  This software incorporates material from third parties. See NOTICE.txt for details.
  *--------------------------------------------------------------------------------------------*/
 
-use bitcode::{Decode, Encode};
-
 use crate::{
     bit_helper::bit_length,
     deflate::{deflate_constants, deflate_reader::DeflateContents},
@@ -21,7 +19,7 @@ use super::{
     preflate_stream_info::{PreflateStreamInfo, extract_preflate_info},
 };
 
-#[derive(Encode, Decode, Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
 pub struct TokenPredictorParameters {
     /// Zlib does not match to first byte of a file in order to reserve 0 for the end of chain
     pub matches_to_start_detected: bool,
@@ -51,7 +49,7 @@ pub struct TokenPredictorParameters {
     pub block_type_strategy: BlockTypeStrategy,
 }
 
-#[derive(Encode, Decode, Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
 #[repr(u8)]
 pub enum BlockTypeStrategy {
     Dynamic,
@@ -132,7 +130,7 @@ pub fn estimate_preflate_parameters(
     })
 }
 
-#[derive(Encode, Decode, Debug, Copy, Clone, Eq, PartialEq)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
 #[repr(u8)]
 pub enum PreflateStrategy {
     Default,

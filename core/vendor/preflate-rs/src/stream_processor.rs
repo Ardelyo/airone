@@ -6,11 +6,6 @@
 
 //! Responsible for performing preflate and recreation on a chunk by chunk basis
 
-use std::io::{BufRead, Cursor};
-
-use bitcode::{Decode, Encode};
-use cabac::vp8::{VP8Reader, VP8Writer};
-
 use crate::{
     PreflateConfig, Result,
     cabac_codec::{PredictionDecoderCabac, PredictionEncoderCabac},
@@ -21,27 +16,33 @@ use crate::{
     estimator::preflate_parameter_estimator::{
         TokenPredictorParameters, estimate_preflate_parameters,
     },
-    preflate_error::{AddContext, ExitCode, PreflateError},
+    params_codec::{read_params, write_params},
+    preflate_error::{AddContext, ExitCode, PreflateError, err_exit_code},
     preflate_input::{PlainText, PreflateInput},
     statistical_codec::{CodecCorrection, PredictionDecoder, PredictionEncoder},
     token_predictor::TokenPredictor,
 };
 
 /// the data required to reconstruct the deflate stream exactly the way that it was
-#[derive(Encode, Decode)]
-struct ReconstructionData {
+struct ReconstructionData<'a> {
     pub parameters: TokenPredictorParameters,
-    pub corrections: Vec<u8>,
+    pub corrections: &'a [u8],
 }
 
-impl ReconstructionData {
-    pub fn read(data: &[u8]) -> Result<Self> {
-        bitcode::decode(data).map_err(|e| {
-            PreflateError::new(
-                ExitCode::InvalidCompressedWrapper,
-                format!("{:?}", e).as_str(),
-            )
+impl<'a> ReconstructionData<'a> {
+    pub fn read(data: &'a [u8]) -> Result<Self> {
+        let (parameters, corrections) = read_params(data)?;
+        Ok(Self {
+            parameters,
+            corrections,
         })
+    }
+
+    pub fn write(&self) -> Vec<u8> {
+        let mut data = Vec::with_capacity(self.corrections.len() + 32);
+        write_params(&self.parameters, &mut data);
+        data.extend_from_slice(self.corrections);
+        data
     }
 }
 
@@ -111,7 +112,7 @@ impl PreflateStreamProcessor {
         let mut cabac_encoded = Vec::new();
 
         let mut cabac_encoder =
-            PredictionEncoderCabac::new(VP8Writer::new(&mut cabac_encoded).unwrap());
+            PredictionEncoderCabac::new(&mut cabac_encoded);
 
         if let Some(predictor) = &mut self.predictor {
             let mut input = PreflateInput::new(&self.parser.plain_text());
@@ -126,7 +127,7 @@ impl PreflateStreamProcessor {
 
             if let Some(validator) = &mut self.validator {
                 let (recompressed, _rec_blocks) = validator.recompress(
-                    &mut Cursor::new(self.parser.plain_text().text()),
+                    self.parser.plain_text().text(),
                     &cabac_encoded,
                 )?;
 
@@ -183,16 +184,17 @@ impl PreflateStreamProcessor {
 
             cabac_encoder.finish();
 
-            let reconstruction_data = bitcode::encode(&ReconstructionData {
+            let reconstruction_data = ReconstructionData {
                 parameters: params,
-                corrections: cabac_encoded,
-            });
+                corrections: &cabac_encoded,
+            }
+            .write();
 
             self.predictor = Some(token_predictor);
 
             if let Some(validator) = &mut self.validator {
                 let (recompressed, _rec_blocks) = validator.recompress(
-                    &mut Cursor::new(self.parser.plain_text().text()),
+                    self.parser.plain_text().text(),
                     &reconstruction_data,
                 )?;
 
@@ -257,62 +259,62 @@ impl RecreateStreamProcessor {
 
     pub fn recompress(
         &mut self,
-        plain_text: &mut impl BufRead,
+        plain_text: &[u8],
         corrections: &[u8],
     ) -> Result<(Vec<u8>, Vec<DeflateTokenBlock>)> {
-        loop {
-            let buf = plain_text.fill_buf().context()?;
-            let buf_len = buf.len();
-            if buf_len == 0 {
-                break;
-            }
+        let mut blocks = Vec::new();
+        let output = self.recompress_blocks(plain_text, corrections, usize::MAX, |block| {
+            blocks.push(block)
+        })?;
+        Ok((output, blocks))
+    }
 
-            self.plain_text.append(&buf);
+    /// Like `recompress` for data that cannot be trusted: fails once the output is
+    /// larger than `max_output`, and keeps no blocks in memory.
+    pub fn recompress_limited(
+        &mut self,
+        plain_text: &[u8],
+        corrections: &[u8],
+        max_output: usize,
+    ) -> Result<Vec<u8>> {
+        self.recompress_blocks(plain_text, corrections, max_output, |_| {})
+    }
 
-            plain_text.consume(buf_len);
-        }
+    fn recompress_blocks(
+        &mut self,
+        plain_text: &[u8],
+        corrections: &[u8],
+        max_output: usize,
+        on_block: impl FnMut(DeflateTokenBlock),
+    ) -> Result<Vec<u8>> {
+        self.plain_text.append(plain_text);
 
         let mut input = PreflateInput::new(&self.plain_text);
 
-        if let Some(predictor) = &mut self.predictor {
-            let mut cabac_decoder =
-                PredictionDecoderCabac::new(VP8Reader::new(Cursor::new(corrections)).unwrap());
-
+        let corrections = if let Some(predictor) = &mut self.predictor {
             predictor.add_missing_previous_hash(&input);
-
-            let blocks =
-                recreate_blocks(predictor, &mut cabac_decoder, &mut self.writer, &mut input)
-                    .context()?;
-
-            self.plain_text.shrink_to_dictionary();
-
-            self.writer.flush();
-
-            Ok((self.writer.detach_output(), blocks))
+            corrections
         } else {
             let r = ReconstructionData::read(corrections)?;
+            self.predictor = Some(TokenPredictor::new(&r.parameters));
+            r.corrections
+        };
 
-            let mut predictor = TokenPredictor::new(&r.parameters);
+        recreate_blocks(
+            self.predictor.as_mut().unwrap(),
+            &mut PredictionDecoderCabac::new(corrections),
+            &mut self.writer,
+            &mut input,
+            max_output,
+            on_block,
+        )
+        .context()?;
 
-            let mut cabac_decoder =
-                PredictionDecoderCabac::new(VP8Reader::new(Cursor::new(r.corrections)).unwrap());
+        self.plain_text.shrink_to_dictionary();
 
-            let blocks = recreate_blocks(
-                &mut predictor,
-                &mut cabac_decoder,
-                &mut self.writer,
-                &mut input,
-            )
-            .context()?;
+        self.writer.flush();
 
-            self.predictor = Some(predictor);
-
-            self.plain_text.shrink_to_dictionary();
-
-            self.writer.flush();
-
-            Ok((self.writer.detach_output(), blocks))
-        }
+        Ok(self.writer.detach_output())
     }
 }
 
@@ -323,8 +325,7 @@ pub fn recreate_whole_deflate_stream(
 ) -> Result<Vec<u8>> {
     let mut state = RecreateStreamProcessor::new();
 
-    let (recompressed, _) =
-        state.recompress(&mut Cursor::new(&plain_text), prediction_corrections)?;
+    let (recompressed, _) = state.recompress(plain_text, prediction_corrections)?;
 
     Ok(recompressed)
 }
@@ -375,7 +376,15 @@ fn decode_mispredictions(
     let mut deflate_writer: DeflateWriter = DeflateWriter::new();
     let mut predictor = TokenPredictor::new(&params);
 
-    let output_blocks = recreate_blocks(&mut predictor, decoder, &mut deflate_writer, input)?;
+    let mut output_blocks = Vec::new();
+    recreate_blocks(
+        &mut predictor,
+        decoder,
+        &mut deflate_writer,
+        input,
+        usize::MAX,
+        |block| output_blocks.push(block),
+    )?;
 
     deflate_writer.flush();
 
@@ -387,14 +396,22 @@ fn recreate_blocks<D: PredictionDecoder>(
     decoder: &mut D,
     deflate_writer: &mut DeflateWriter,
     input: &mut PreflateInput,
-) -> Result<Vec<DeflateTokenBlock>> {
-    let mut output_blocks = Vec::new();
+    max_output: usize,
+    mut on_block: impl FnMut(DeflateTokenBlock),
+) -> Result<()> {
     loop {
         let block = token_predictor.recreate_block(decoder, input)?;
 
         deflate_writer.encode_block(&block)?;
 
-        output_blocks.push(block);
+        if deflate_writer.output_len() > max_output {
+            return err_exit_code(
+                ExitCode::RecompressFailed,
+                "the recipe produces more data than allowed",
+            );
+        }
+
+        on_block(block);
 
         // end of stream normally is the last block
         let last =
@@ -404,7 +421,7 @@ fn recreate_blocks<D: PredictionDecoder>(
             break;
         }
     }
-    Ok(output_blocks)
+    Ok(())
 }
 
 /// decompresses a deflate stream and returns the plaintext and cabac_encoded data that can be used to reconstruct it
@@ -415,14 +432,12 @@ fn decompress_deflate_stream_assert(
     verify: bool,
 ) -> Result<(PreflateStreamChunkResult, PlainText)> {
     use crate::deflate::deflate_reader::parse_deflate_whole;
-    use cabac::debug::{DebugReader, DebugWriter};
-
     use crate::preflate_error::AddContext;
 
     let mut cabac_encoded = Vec::new();
 
     let mut cabac_encoder =
-        PredictionEncoderCabac::new(DebugWriter::new(&mut cabac_encoded).unwrap());
+        PredictionEncoderCabac::new(&mut cabac_encoded);
 
     let (contents, plain_text) = parse_deflate_whole(compressed_data)?;
 
@@ -432,16 +447,17 @@ fn decompress_deflate_stream_assert(
     assert_eq!(contents.compressed_size, compressed_data.len());
     cabac_encoder.finish();
 
-    let reconstruction_data = bitcode::encode(&ReconstructionData {
+    let reconstruction_data = ReconstructionData {
         parameters: params,
-        corrections: cabac_encoded,
-    });
+        corrections: &cabac_encoded,
+    }
+    .write();
 
     if verify {
         let r = ReconstructionData::read(&reconstruction_data)?;
 
         let mut cabac_decoder =
-            PredictionDecoderCabac::new(DebugReader::new(Cursor::new(&r.corrections)).unwrap());
+            PredictionDecoderCabac::new(r.corrections);
 
         let params = r.parameters;
         let mut input = PreflateInput::new(&plain_text);
@@ -524,12 +540,10 @@ fn recompress_deflate_stream_assert(
     plain_text: &PlainText,
     prediction_corrections: &[u8],
 ) -> Result<Vec<u8>> {
-    use cabac::debug::DebugReader;
-
     let r = ReconstructionData::read(prediction_corrections)?;
 
     let mut cabac_decoder =
-        PredictionDecoderCabac::new(DebugReader::new(Cursor::new(&r.corrections)).unwrap());
+        PredictionDecoderCabac::new(r.corrections);
 
     let mut input = PreflateInput::new(plain_text);
     let (recompressed, _recreated_blocks) =
@@ -547,13 +561,10 @@ fn analyze_compressed_data_fast(
         cabac_codec::{PredictionDecoderCabac, PredictionEncoderCabac},
         deflate::deflate_reader::parse_deflate_whole,
     };
-    use std::io::Cursor;
-
-    use cabac::vp8::{VP8Reader, VP8Writer};
 
     let mut buffer = Vec::new();
 
-    let mut cabac_encoder = PredictionEncoderCabac::new(VP8Writer::new(&mut buffer).unwrap());
+    let mut cabac_encoder = PredictionEncoderCabac::new(&mut buffer);
 
     let (contents, plain_text) = parse_deflate_whole(compressed_data).unwrap();
 
@@ -577,7 +588,7 @@ fn analyze_compressed_data_fast(
     println!("buffer size: {}", buffer.len());
 
     let mut cabac_decoder =
-        PredictionDecoderCabac::new(VP8Reader::new(Cursor::new(&buffer)).unwrap());
+        PredictionDecoderCabac::new(&buffer);
 
     let mut input = PreflateInput::new(&plain_text);
 
@@ -602,12 +613,10 @@ fn analyze_compressed_data_verify(
         statistical_codec::{VerifyPredictionDecoder, VerifyPredictionEncoder},
         utils::assert_eq_array,
     };
-    use cabac::debug::{DebugReader, DebugWriter};
-    use std::io::Cursor;
 
     let mut buffer = Vec::new();
 
-    let cabac_encoder = PredictionEncoderCabac::new(DebugWriter::new(&mut buffer).unwrap());
+    let cabac_encoder = PredictionEncoderCabac::new(&mut buffer);
     let debug_encoder = VerifyPredictionEncoder::new();
 
     let mut combined_encoder = (debug_encoder, cabac_encoder);
@@ -632,7 +641,7 @@ fn analyze_compressed_data_verify(
 
     let debug_decoder = VerifyPredictionDecoder::new(actions);
     let cabac_decoder =
-        PredictionDecoderCabac::new(DebugReader::new(Cursor::new(&buffer)).unwrap());
+        PredictionDecoderCabac::new(&buffer);
 
     let mut combined_decoder = (debug_decoder, cabac_decoder);
     let mut input = PreflateInput::new(&plain_text);
@@ -722,8 +731,6 @@ fn verify_zlib_perfect_compression() {
         // this "encoder" just asserts if anything gets passed to it
         let mut verify_encoder = crate::statistical_codec::AssertDefaultOnlyEncoder {};
         encode_mispredictions(&contents, &plain_text, &params, &mut verify_encoder).unwrap();
-
-        println!("params buffer length {}", bitcode::encode(&params).len());
     }
 }
 
@@ -825,10 +832,7 @@ pub fn analyze_compressed_data_verify_incremental(compressed_data: &[u8], config
     let mut reconstruct = RecreateStreamProcessor::new();
     for i in 0..expanded_contents.len() {
         let (mut r, mut b) = reconstruct
-            .recompress(
-                &mut Cursor::new(&expanded_contents[i].1),
-                &expanded_contents[i].0,
-            )
+            .recompress(&expanded_contents[i].1, &expanded_contents[i].0)
             .unwrap();
 
         println!(
@@ -972,19 +976,50 @@ fn verify_decompress_partial_gzip_deflate_body_roundtrip() {
     // ── Roundtrip: reconstruct the original bytes ─────────────────────────────
     let mut reconstruct = RecreateStreamProcessor::new();
     let (mut recompressed, _) = reconstruct
-        .recompress(
-            &mut std::io::Cursor::new(&first_plain_text),
-            &first_corrections,
-        )
+        .recompress(&first_plain_text, &first_corrections)
         .expect("recompress chunk 1 failed");
 
     let (mut rest, _) = reconstruct
-        .recompress(
-            &mut std::io::Cursor::new(&second_plain_text),
-            &second_corrections,
-        )
+        .recompress(&second_plain_text, &second_corrections)
         .expect("recompress chunk 2 failed");
 
     recompressed.append(&mut rest);
     crate::utils::assert_eq_array(deflate_body, &recompressed);
+}
+
+/// Empty blocks cost almost nothing in the corrections but produce output
+#[test]
+fn output_limit_stops_a_recipe_of_empty_blocks() {
+    let mut empty_blocks = Vec::new();
+    for _ in 0..100_000 {
+        empty_blocks.extend_from_slice(&[0, 0, 0, 0xff, 0xff]);
+    }
+    empty_blocks.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
+
+    let (r, plain_text) =
+        preflate_whole_deflate_stream(&empty_blocks, &PreflateConfig::default()).unwrap();
+    assert_eq!(plain_text.len(), 0);
+    assert!(r.corrections.len() < 1000);
+
+    let recreate = |limit| {
+        RecreateStreamProcessor::new().recompress_limited(&[], &r.corrections, limit)
+    };
+    assert!(recreate(empty_blocks.len()).unwrap() == empty_blocks);
+    assert!(recreate(empty_blocks.len() - 1).is_err());
+    assert!(recreate(10).is_err());
+}
+
+#[test]
+fn plain_text_limit_counts_stored_blocks() {
+    let mut stored = Vec::new();
+    for _ in 0..10 {
+        stored.extend_from_slice(&[0, 0xe8, 3, 0x17, 0xfc]);
+        stored.extend_from_slice(&[7; 1000]);
+    }
+    let mut processor = PreflateStreamProcessor::new(&PreflateConfig {
+        plain_text_limit: 2500,
+        ..Default::default()
+    });
+    processor.decompress(&stored).unwrap();
+    assert_eq!(processor.plain_text().len(), 3000);
 }

@@ -4,10 +4,9 @@
  *  This software incorporates material from third parties. See NOTICE.txt for details.
  *--------------------------------------------------------------------------------------------*/
 
-use cabac::{CabacReader, CabacWriter};
-
 use crate::{
     bit_helper::bit_length,
+    bool_coder::{BoolReader, BoolWriter, Context},
     statistical_codec::{
         CodecCorrection, CountNonDefaultActions, PredictionDecoder, PredictionEncoder,
     },
@@ -42,49 +41,44 @@ fn test_encode_decode_difference() {
 }
 
 #[derive(Default)]
-struct PredictionCabacContext<CTX> {
-    default_signal_ctx: [CTX; CodecCorrection::MAX as usize],
+struct PredictionCabacContext {
+    default_signal_ctx: [Context; CodecCorrection::MAX as usize],
 
-    default_ctx: [[CTX; 32]; CodecCorrection::MAX as usize],
-    default_ctx_bits: [[CTX; 32]; CodecCorrection::MAX as usize],
+    default_ctx: [[Context; 32]; CodecCorrection::MAX as usize],
+    default_ctx_bits: [[Context; 32]; CodecCorrection::MAX as usize],
 
-    correction_ctx: [[CTX; 32]; CodecCorrection::MAX as usize],
-    correction_ctx_bits: [[CTX; 32]; CodecCorrection::MAX as usize],
+    correction_ctx: [[Context; 32]; CodecCorrection::MAX as usize],
+    correction_ctx_bits: [[Context; 32]; CodecCorrection::MAX as usize],
     //debug_ops: VecDeque<DebugOps>,
 }
 
-impl<CTX> PredictionCabacContext<CTX> {
-    fn write_exp_encoded<const N: usize, W: CabacWriter<CTX>>(
+impl PredictionCabacContext {
+    fn write_exp_encoded(
         value: u32,
-        context: &mut [CTX; N],
-        context_bits: &mut [CTX; N],
-        writer: &mut W,
+        context: &mut [Context],
+        context_bits: &mut [Context],
+        writer: &mut BoolWriter,
     ) {
         let bl = bit_length(value) as usize;
 
-        writer.put_unary_encoded(bl, context).unwrap();
+        writer.put_unary(bl, context);
 
         if bl > 1 {
-            writer
-                .put_n_bits((value & ((1 << bl) - 1)).into(), bl - 1, context_bits)
-                .unwrap();
+            writer.put_bits(value, bl - 1, context_bits);
         }
     }
 
-    fn read_exp_value<R: CabacReader<CTX>, const N: usize>(
-        context: &mut [CTX; N],
-        context_bits: &mut [CTX; N],
-        reader: &mut R,
+    fn read_exp_value(
+        context: &mut [Context],
+        context_bits: &mut [Context],
+        reader: &mut BoolReader<'_>,
     ) -> u32 {
-        let bits_found = reader.get_unary_encoded(context).unwrap();
+        let bits_found = reader.get_unary(context);
 
         match bits_found {
             0 => 0,
             1 => 1,
-            _ => {
-                reader.get_n_bits(bits_found - 1, context_bits).unwrap() as u32
-                    | (1 << (bits_found - 1))
-            }
+            _ => reader.get_bits(bits_found - 1, context_bits) | (1 << (bits_found - 1)),
         }
     }
 }
@@ -95,8 +89,8 @@ enum Actions {
     Correction(CodecCorrection, u32),
 }
 
-pub struct PredictionEncoderCabac<W, CTX> {
-    context: PredictionCabacContext<CTX>,
+pub struct PredictionEncoderCabac<'a> {
+    context: PredictionCabacContext,
 
     actions: Vec<Actions>,
 
@@ -105,14 +99,15 @@ pub struct PredictionEncoderCabac<W, CTX> {
     action_seen: [bool; CodecCorrection::MAX as usize],
 
     count: CountNonDefaultActions,
-    writer: W,
+    output: &'a mut Vec<u8>,
 }
 
-impl<W: CabacWriter<CTX>, CTX: Default> PredictionEncoderCabac<W, CTX> {
-    pub fn new(writer: W) -> Self {
+impl<'a> PredictionEncoderCabac<'a> {
+    /// `finish` appends the encoded corrections to `output`
+    pub fn new(output: &'a mut Vec<u8>) -> Self {
         Self {
-            context: PredictionCabacContext::<CTX>::default(),
-            writer,
+            context: PredictionCabacContext::default(),
+            output,
             actions: Default::default(),
             last_action: Default::default(),
             count: CountNonDefaultActions::default(),
@@ -127,7 +122,7 @@ impl<W: CabacWriter<CTX>, CTX: Default> PredictionEncoderCabac<W, CTX> {
     }
 }
 
-impl<W: CabacWriter<CTX>, CTX: Default> PredictionEncoder for PredictionEncoderCabac<W, CTX> {
+impl PredictionEncoder for PredictionEncoderCabac<'_> {
     fn encode_verify_state(&mut self, _message: &'static str, _checksum: u64) {}
 
     fn encode_correction(&mut self, c: CodecCorrection, value: u32) {
@@ -166,9 +161,10 @@ impl<W: CabacWriter<CTX>, CTX: Default> PredictionEncoder for PredictionEncoderC
         // something, so we can't write them out in the same order that we get them.
 
         // first write the bit set of things we've seen so we can completely exclude
-        let mut actions_seen_ctx = CTX::default();
+        let mut writer = BoolWriter::new();
+        let mut actions_seen_ctx = Context::default();
         for &s in self.action_seen.iter() {
-            self.writer.put(s, &mut actions_seen_ctx).unwrap();
+            writer.put(s, &mut actions_seen_ctx);
         }
 
         // now write all the actions
@@ -178,55 +174,52 @@ impl<W: CabacWriter<CTX>, CTX: Default> PredictionEncoder for PredictionEncoderC
                     let i = c as usize;
 
                     if self.action_seen[i] {
-                        self.writer
-                            .put(true, &mut self.context.default_signal_ctx[i])
-                            .unwrap();
+                        writer.put(true, &mut self.context.default_signal_ctx[i]);
 
                         PredictionCabacContext::write_exp_encoded(
                             value - 1,
                             &mut self.context.default_ctx[i],
                             &mut self.context.default_ctx_bits[i],
-                            &mut self.writer,
+                            &mut writer,
                         );
                     }
                 }
                 Actions::Correction(c, value) => {
                     let i = c as usize;
-                    self.writer
-                        .put(false, &mut self.context.default_signal_ctx[i])
-                        .unwrap();
+                    writer.put(false, &mut self.context.default_signal_ctx[i]);
                     PredictionCabacContext::write_exp_encoded(
                         value - 1,
                         &mut self.context.correction_ctx[i],
                         &mut self.context.correction_ctx_bits[i],
-                        &mut self.writer,
+                        &mut writer,
                     );
                 }
             }
         }
 
-        self.writer.finish().unwrap();
+        self.output.append(&mut writer.finish());
     }
 }
 
-pub struct PredictionDecoderCabac<R, CTX> {
-    context: PredictionCabacContext<CTX>,
-    reader: R,
+pub struct PredictionDecoderCabac<'a> {
+    context: PredictionCabacContext,
+    reader: BoolReader<'a>,
 
     actions_seen: [bool; CodecCorrection::MAX as usize],
     default_actions: [u32; CodecCorrection::MAX as usize],
 }
 
-impl<R: CabacReader<CTX>, CTX: Default> PredictionDecoderCabac<R, CTX> {
-    pub fn new(mut reader: R) -> Self {
+impl<'a> PredictionDecoderCabac<'a> {
+    pub fn new(corrections: &'a [u8]) -> Self {
+        let mut reader = BoolReader::new(corrections);
         let mut actions_seen = [false; CodecCorrection::MAX as usize];
-        let mut actions_seen_ctx = CTX::default();
+        let mut actions_seen_ctx = Context::default();
         for i in 0..actions_seen.len() {
-            actions_seen[i] = reader.get(&mut actions_seen_ctx).unwrap();
+            actions_seen[i] = reader.get(&mut actions_seen_ctx);
         }
 
         Self {
-            context: PredictionCabacContext::<CTX>::default(),
+            context: PredictionCabacContext::default(),
             default_actions: Default::default(),
             actions_seen,
             reader,
@@ -235,11 +228,7 @@ impl<R: CabacReader<CTX>, CTX: Default> PredictionDecoderCabac<R, CTX> {
 
     #[cold]
     fn decode_correction_slow(&mut self, c: usize) -> Result<u32, u32> {
-        if self
-            .reader
-            .get(&mut self.context.default_signal_ctx[c])
-            .unwrap()
-        {
+        if self.reader.get(&mut self.context.default_signal_ctx[c]) {
             let value = PredictionCabacContext::read_exp_value(
                 &mut self.context.default_ctx[c],
                 &mut self.context.default_ctx_bits[c],
@@ -260,7 +249,7 @@ impl<R: CabacReader<CTX>, CTX: Default> PredictionDecoderCabac<R, CTX> {
     }
 }
 
-impl<R: CabacReader<CTX>, CTX: Default> PredictionDecoder for PredictionDecoderCabac<R, CTX> {
+impl PredictionDecoder for PredictionDecoderCabac<'_> {
     fn decode_verify_state(&mut self, _message: &'static str, _checksum: u64) {}
 
     #[inline]
@@ -287,8 +276,6 @@ impl<R: CabacReader<CTX>, CTX: Default> PredictionDecoder for PredictionDecoderC
 #[test]
 fn roundtree_cabac_decoding() {
     use crate::statistical_codec::{CodecAction, drive_encoder, verify_decoder};
-    use cabac::vp8::{VP8Reader, VP8Writer};
-    use std::io::Cursor;
 
     let mut buffer = Vec::new();
 
@@ -299,13 +286,13 @@ fn roundtree_cabac_decoding() {
         CodecAction::Correction(CodecCorrection::DistAfterLenCorrection, 0),
     ];
 
-    let mut encoder = PredictionEncoderCabac::new(VP8Writer::new(&mut buffer).unwrap());
+    let mut encoder = PredictionEncoderCabac::new(&mut buffer);
 
     drive_encoder(&mut encoder, &test_codec_actions);
 
     encoder.finish();
 
-    let mut decoder = PredictionDecoderCabac::new(VP8Reader::new(Cursor::new(&buffer)).unwrap());
+    let mut decoder = PredictionDecoderCabac::new(&buffer);
 
     verify_decoder(&mut decoder, &test_codec_actions);
 }
@@ -318,10 +305,6 @@ enum Operation {
 
 #[test]
 fn roundtree_cabac_correction() {
-    // use the debug version of the cabac writer/reader to make sure that the we don't mix up contexts anywhere
-    use cabac::debug::{DebugReader, DebugWriter};
-    use std::io::Cursor;
-
     // generate a random set of operations
     let operations = [
         Operation::Correction(5, CodecCorrection::DistanceCountCorrection),
@@ -340,9 +323,7 @@ fn roundtree_cabac_correction() {
 
     let mut buffer = Vec::new();
 
-    let writer = DebugWriter::new(&mut buffer).unwrap();
-
-    let mut encoder = PredictionEncoderCabac::new(writer);
+    let mut encoder = PredictionEncoderCabac::new(&mut buffer);
 
     for &o in operations.iter() {
         match o {
@@ -354,9 +335,7 @@ fn roundtree_cabac_correction() {
 
     encoder.finish();
 
-    let reader = DebugReader::new(Cursor::new(&buffer)).unwrap();
-
-    let mut decoder = PredictionDecoderCabac::new(reader);
+    let mut decoder = PredictionDecoderCabac::new(&buffer);
 
     for (i, &o) in operations.iter().enumerate() {
         match o {
@@ -374,56 +353,27 @@ fn roundtree_cabac_correction() {
 
 #[test]
 fn roundtrip_cabac_write_value() {
-    use cabac::vp8::{VP8Context, VP8Reader, VP8Writer};
-    use std::io::Cursor;
+    let values = [0, 1, 2, 13, 117, 65535, u32::MAX - 1, u32::MAX];
 
-    let mut buffer = Vec::new();
-
-    let mut writer = VP8Writer::new(&mut buffer).unwrap();
-
-    let mut context = [
-        VP8Context::default(),
-        VP8Context::default(),
-        VP8Context::default(),
-        VP8Context::default(),
-    ];
-
-    let mut context_bits = [
-        VP8Context::default(),
-        VP8Context::default(),
-        VP8Context::default(),
-        VP8Context::default(),
-    ];
-
-    for i in 0..10 {
+    let mut writer = BoolWriter::new();
+    let mut context = [Context::default(); 32];
+    let mut context_bits = [Context::default(); 32];
+    for value in values {
         PredictionCabacContext::write_exp_encoded(
-            i * 13,
+            value,
             &mut context,
             &mut context_bits,
             &mut writer,
         );
     }
+    let buffer = writer.finish();
 
-    writer.finish().unwrap();
-
-    let mut reader = VP8Reader::new(Cursor::new(&buffer)).unwrap();
-    context = [
-        VP8Context::default(),
-        VP8Context::default(),
-        VP8Context::default(),
-        VP8Context::default(),
-    ];
-
-    context_bits = [
-        VP8Context::default(),
-        VP8Context::default(),
-        VP8Context::default(),
-        VP8Context::default(),
-    ];
-
-    for i in 0..10 {
+    let mut reader = BoolReader::new(&buffer);
+    context = [Context::default(); 32];
+    context_bits = [Context::default(); 32];
+    for value in values {
         assert_eq!(
-            i * 13,
+            value,
             PredictionCabacContext::read_exp_value(&mut context, &mut context_bits, &mut reader)
         );
     }

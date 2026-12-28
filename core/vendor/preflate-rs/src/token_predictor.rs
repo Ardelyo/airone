@@ -367,7 +367,7 @@ impl TokenPredictor {
 
         // rust aborts on OOM, so check before we allocate to avoid crashing the process
         let mut tokens = Vec::new();
-        if tokens.try_reserve_exact(blocksize as usize).is_err() {
+        if tokens.try_reserve_exact(blocksize.min(input.remaining()) as usize).is_err() {
             return err_exit_code(ExitCode::OutOfMemory, "Out of memory");
         }
 

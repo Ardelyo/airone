@@ -20,6 +20,7 @@
 #![warn(unused_macro_rules)]
 
 mod bit_helper;
+mod bool_coder;
 mod cabac_codec;
 mod deflate;
 mod estimator;
@@ -27,6 +28,7 @@ mod hash_algorithm;
 mod hash_chain;
 mod hash_chain_holder;
 
+mod params_codec;
 mod preflate_error;
 mod preflate_input;
 
@@ -38,6 +40,7 @@ mod utils;
 
 pub use estimator::preflate_parameter_estimator::TokenPredictorParameters;
 pub use hash_algorithm::HashAlgorithm;
+pub use params_codec::MAX_CHAIN;
 pub use preflate_error::ExitCode;
 pub use preflate_error::{AddContext, PreflateError, Result, err_exit_code};
 pub use preflate_input::{PlainText, PreflateInput};

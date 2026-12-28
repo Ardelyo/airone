@@ -46,6 +46,10 @@ impl DeflateWriter {
         }
     }
 
+    pub fn output_len(&self) -> usize {
+        self.output.len()
+    }
+
     pub fn detach_output(&mut self) -> Vec<u8> {
         let mut o = Vec::new();
         o.append(&mut self.output);

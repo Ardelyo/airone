@@ -208,10 +208,8 @@ const fn string_to_int(s: &str) -> u8 {
     result
 }
 
-static GIT_VERSION: &str = git_version::git_version!(
-    args = ["--abbrev=40", "--always", "--dirty=M"],
-    fallback = "0"
-);
+// AirOne: fixed, so that the output does not depend on where this was built
+static GIT_VERSION: &str = "0";
 
 /// Returns the git version used to build this libary as a static string.
 pub fn get_git_version() -> &'static str {

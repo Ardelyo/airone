@@ -164,6 +164,13 @@ impl DeflateParser {
 
             match mode {
                 0 => {
+                    if self.plain_text.len() > self.plain_text_limit {
+                        return err_exit_code(
+                            ExitCode::PlainTextLimit,
+                            "Plain text limit exceeded",
+                        );
+                    }
+
                     let padding_bits = self.bit_reader.read_padding_bits();
                     if padding_bits != 0 {
                         return err_exit_code(

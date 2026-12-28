@@ -1,6 +1,4 @@
-use bitcode::{Decode, Encode};
-
-#[derive(Encode, Decode, Debug, Copy, Clone, Eq, PartialEq, Default)]
+#[derive(Debug, Copy, Clone, Eq, PartialEq, Default)]
 pub enum HashAlgorithm {
     #[default]
     None,

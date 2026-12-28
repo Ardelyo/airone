@@ -9,3 +9,6 @@ brotli>=1.0.9          # Brotli compression
 # Data structures
 msgpack>=1.0.0         # Efficient serialization
 xxhash>=3.0.0          # Fast hashing
+
+# System
+psutil>=5.9.0          # Memory budget checks

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "airone"
-version = "1.0.0"
+dynamic = ["version"]
 description = "Intelligent Semantic Compression Platform"
 readme = "README.md"
 license = { text = "MIT" }
@@ -42,6 +42,7 @@ ml = [
     "onnx>=1.14.0",
 ]
 dev = [
+    "setuptools>=65.0",
     "pytest>=7.0.0",
     "pytest-cov>=4.0.0",
     "pytest-timeout>=2.0.0",
@@ -66,11 +67,15 @@ Repository = "https://github.com/airone/airone"
 Documentation = "https://airone.readthedocs.io"
 Changelog = "https://github.com/airone/airone/blob/main/CHANGELOG.md"
 
+[tool.setuptools.dynamic]
+version = { attr = "airone.__version__.__version__" }
+
 [tool.setuptools.packages.find]
 include = ["airone*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 asyncio_mode = "strict"
 timeout = 120
 

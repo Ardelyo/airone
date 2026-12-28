@@ -40,7 +40,8 @@ from typing import BinaryIO, Callable, Iterator, Optional
 
 from airone.compressors.base import CompressionResult
 from airone.compressors.traditional.zstd import ZstdCompressor
-from airone.core.verification import verify_lossless
+from airone.core.atomic import atomic_write
+from airone.core.verification import get_hash, verify_lossless
 from airone.exceptions import CompressionError, DecompressionError
 
 
@@ -195,22 +196,13 @@ class StreamingCompressor:
         manifest, stream_data = self._unpackage(input_path)
         bytes_written = 0
 
-        with open(output_path, "wb") as out:
+        with atomic_write(output_path) as out:
             for i, record in enumerate(manifest.windows):
                 window_bytes = stream_data[
                     record.stream_offset:
                     record.stream_offset + record.compressed_size
                 ]
-                decompressed = self._codec.decompress(window_bytes, {})
-
-                # Verify window integrity
-                import hashlib
-                checksum = hashlib.sha256(decompressed).hexdigest()
-                if checksum != record.checksum:
-                    raise DecompressionError(
-                        f"Window {i} checksum mismatch. "
-                        f"Stream may be corrupted."
-                    )
+                decompressed = self._decompress_window(window_bytes, record)
 
                 out.write(decompressed)
                 bytes_written += len(decompressed)
@@ -246,11 +238,26 @@ class StreamingCompressor:
             record.stream_offset:
             record.stream_offset + record.compressed_size
         ]
-        return self._codec.decompress(window_bytes, {})
+        return self._decompress_window(window_bytes, record)
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _decompress_window(self, window_bytes: bytes, record: WindowRecord) -> bytes:
+        """Decompress one window and check it against its stored hash."""
+        try:
+            data = self._codec.decompress(window_bytes, {})
+        except Exception as exc:
+            raise DecompressionError(
+                f"Window {record.window_index} is damaged: {exc}"
+            ) from exc
+        if get_hash(data) != record.checksum:
+            raise DecompressionError(
+                f"Window {record.window_index} checksum mismatch. "
+                f"Stream may be corrupted."
+            )
+        return data
 
     def _read_windows(self, fh: BinaryIO) -> Iterator[bytes]:
         while True:
@@ -293,7 +300,7 @@ class StreamingCompressor:
         manifest_bytes = manifest.to_json().encode("utf-8")
         manifest_len   = len(manifest_bytes).to_bytes(8, "big")
 
-        with open(output_path, "wb") as out:
+        with atomic_write(output_path) as out:
             out.write(b"AIRSTREAM1")       # Magic
             out.write(manifest_len)         # 8-byte manifest length
             out.write(manifest_bytes)       # JSON manifest

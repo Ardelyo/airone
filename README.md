@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" />
-  <img src="https://img.shields.io/badge/tests-180%20passing-brightgreen.svg" />
+  <img src="https://img.shields.io/badge/tests-206%20passing-brightgreen.svg" />
   <img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" />
   <img src="https://img.shields.io/badge/license-MIT-green.svg" />
   <img src="https://img.shields.io/badge/lossless-100%25-brightgreen.svg" />
@@ -30,7 +30,7 @@
 | Similar files (delta) | DeltaEncoder | **11.95×** (91.6% savings) | 130ms |
 | 10MB stream (4MB window) | StreamingCompressor | **10.18×** | 7.3s |
 
-> **All results verified lossless. 180 tests passing.**
+> **All results verified lossless. 206 tests passing.**
 
 ---
 
@@ -42,7 +42,7 @@ AirOne v1.0
 ├── Strategy Engine         Auto-selects best codec per file type
 ├── Compression Layer
 │   ├── Traditional         ZSTD / Brotli / LZMA
-│   ├── Procedural          Gradient-aware image compressor
+│   ├── Procedural          Gradient-aware image compressor (opens older files only)
 │   ├── Semantic            PDF decomposer, Office (DOCX/XLSX/PPTX) compressor
 │   └── Neural              ONNX runtime inference + PyTorch trainer
 ├── Collection Engine
@@ -84,16 +84,13 @@ pip install -e ".[dev]"
 
 ```bash
 # Compress a file
-airone compress document.pdf document.pdf.air
+airone compress document.pdf -o document.pdf.air
 
 # Decompress
-airone decompress document.pdf.air restored.pdf
+airone decompress document.pdf.air -o restored.pdf
 
 # Analyse without compressing
-airone analyse large_collection/
-
-# Benchmark strategies on a file
-airone benchmark report.pdf --strategies zstd,brotli,lzma
+airone analyze document.pdf
 ```
 
 ### Python API
@@ -179,7 +176,7 @@ airone/
 │   ├── core/                   # Streaming, file format, verification
 │   ├── orchestrator/           # Pipeline orchestrator
 │   └── strategy/               # Strategy registry & selector
-├── tests/                      # 180 tests across all modules
+├── tests/                      # 206 tests across all modules
 ├── scripts/                    # Benchmark & utility scripts
 ├── results/                    # Benchmark output (JSON, CSV)
 ├── examples/                   # Usage examples
@@ -212,7 +209,7 @@ airone/
   <img src="assets/bench_compression_ratios.png" alt="Compression Ratios" width="90%" />
 </p>
 
-> **Correction:** The 640× shown for the Procedural Gradient strategy is out of date. It counted only the stored colours, not the whole `.air` file, and the restored image differed by one colour level. AirOne now uses this strategy only when the image comes back byte for byte. Measured on whole files: `gradient_4096.png` shrinks 58× (stored with ZSTD), and a 4096×4096 gradient that redraws exactly shrinks 73×.
+> **Correction:** The 640× shown for the Procedural Gradient strategy could not be reproduced. On `gradient_4096.png` it measured 85× for the whole `.air` file, and the restored image differed by one colour level. AirOne no longer uses this strategy for new files, because the redrawn PNG can also differ between computers. The same image now shrinks 58× with ZSTD and comes back byte for byte.
 
 ---
 
@@ -260,7 +257,7 @@ AirOne 1.0 incorporates production-grade safety features:
 - **Memory Budgeting**: Integrated `psutil` checks prevent OOM during heavy LZMA/Neural operations.
 - **LSH Deduplication**: $O(n)$ collection analysis at 50+ files/sec.
 - **Lossless Verification**: Every compression cycle is verified by an internal decompress-and-compare loop, byte for byte.
-- **Checksums**: Every new `.air` file stores the SHA-256 of the original. A damaged file is refused instead of restored wrongly. Files from older versions still open, with a warning that they cannot be verified.
+- **Checksums**: Every new `.air` file stores the SHA-256 of the original (streaming files: of each window). A damaged file is refused instead of restored wrongly. Files from older versions still open, with a warning that they cannot be verified.
 
 ---
 

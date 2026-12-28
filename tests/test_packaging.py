@@ -2,7 +2,10 @@
 
 import ast
 import re
+import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
 PACKAGE = ROOT / "airone"
@@ -38,12 +41,8 @@ def test_every_code_folder_is_a_package():
 
 
 def test_third_party_imports_are_declared():
-    import sys
-
     stdlib = getattr(sys, "stdlib_module_names", None)
     if stdlib is None:  # Python 3.9
-        import pytest
-
         pytest.skip("needs sys.stdlib_module_names (Python 3.10+)")
     third_party = _top_level_imports() - set(stdlib) - OPTIONAL - {"airone"}
     needed = {DISTRIBUTION.get(name, name).lower() for name in third_party}
@@ -56,3 +55,19 @@ def test_no_message_points_to_unowned_pypi_name():
         if re.search(r"pip install airone", s.read_text(encoding="utf-8"))
     ]
     assert offenders == []
+
+
+def _pyproject_value(pattern):
+    text = (ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    return re.search(pattern, text, re.M).group(1)
+
+
+def test_wheel_contains_every_code_folder():
+    find_packages = pytest.importorskip("setuptools").find_packages
+    include = re.findall(r'"([^"]+)"', _pyproject_value(r"^include = \[(.*)\]"))
+    folders = {".".join(s.parent.relative_to(ROOT).parts) for s in SOURCES}
+    assert set(find_packages(str(ROOT), include=include)) == folders
+
+
+def test_minimum_python_version():
+    assert _pyproject_value(r'^requires-python = "(.*)"') == ">=3.9"

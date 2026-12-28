@@ -1,5 +1,7 @@
 """A .air file must open again, give back the same bytes, or fail loudly."""
 
+import errno
+import hashlib
 import io
 import json
 import os
@@ -16,9 +18,15 @@ from airone.compressors.traditional.brotli import BrotliCompressor
 from airone.compressors.traditional.lzma import LZMACompressor
 from airone.compressors.traditional.zstd import ZstdCompressor
 from airone.core.atomic import atomic_write
+from airone.core.file_format import AirFileFormat
+from airone.core.streaming import StreamingCompressor
 from airone.core.verification import verify_lossless
-from airone.exceptions import AirOneError, IntegrityWarning
-from airone.orchestrator.orchestrator import CompressionOrchestrator, _build_default_registry
+from airone.exceptions import AirOneError, CompressionError, IntegrityWarning
+from airone.orchestrator.orchestrator import (
+    AirOneConfig,
+    CompressionOrchestrator,
+    _build_default_registry,
+)
 from airone.strategy.selector import StrategyCandidate
 
 posix_only = pytest.mark.skipif(os.name != "posix", reason="POSIX file semantics")
@@ -113,10 +121,114 @@ def test_atomic_write_permissions(tmp_path):
 
 
 @posix_only
-def test_atomic_write_does_not_replace_devices():
-    with atomic_write("/dev/null") as fh:
+def test_atomic_write_keeps_private_content_private(tmp_path):
+    (tmp_path / "secret").write_bytes(b"")
+    (tmp_path / "secret").chmod(0o600)
+    with atomic_write(tmp_path / "secret") as fh:
         fh.write(b"x")
-    assert stat.S_ISCHR(os.stat("/dev/null").st_mode)
+        fh.flush()
+        (temporary,) = tmp_path.glob(".airone-*")
+        assert stat.S_IMODE(temporary.stat().st_mode) == 0o600
+
+
+@posix_only
+def test_atomic_write_does_not_replace_a_named_pipe(tmp_path):
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    reader = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        with atomic_write(pipe) as fh:
+            fh.write(b"new")
+        assert os.read(reader, 10) == b"new"
+    finally:
+        os.close(reader)
+    assert stat.S_ISFIFO(pipe.stat().st_mode)
+
+
+@pytest.mark.skipif(not os.path.isdir("/dev/fd"), reason="needs /dev/fd")
+def test_atomic_write_to_a_pipe_descriptor(tmp_path):
+    reader, writer = os.pipe()
+    try:
+        with atomic_write(f"/dev/fd/{writer}") as fh:
+            fh.write(b"new")
+        assert os.read(reader, 10) == b"new"
+    finally:
+        os.close(reader)
+        os.close(writer)
+
+
+def test_atomic_write_respects_read_only_files(tmp_path, monkeypatch):
+    (tmp_path / "out").write_bytes(b"old")
+    monkeypatch.setattr(os, "access", lambda path, mode: False)  # root may write anything
+    with pytest.raises(PermissionError, match="read-only"):
+        with atomic_write(tmp_path / "out") as fh:
+            fh.write(b"new")
+    assert (tmp_path / "out").read_bytes() == b"old"
+
+
+def test_atomic_write_names_the_output_when_the_folder_is_missing(tmp_path):
+    with pytest.raises(FileNotFoundError) as error:
+        with atomic_write(tmp_path / "missing" / "out"):
+            pass
+    assert "airone-" not in str(error.value)
+
+
+def _failing_open(error_number):
+    real_open = open
+
+    def fake(path, mode="r", *args, **kwargs):
+        if ".airone-" in str(path):
+            raise OSError(error_number, os.strerror(error_number), str(path))
+        return real_open(path, mode, *args, **kwargs)
+    return fake
+
+
+def test_atomic_write_works_in_a_folder_that_refuses_new_files(tmp_path, monkeypatch):
+    (tmp_path / "out").write_bytes(b"old")
+    monkeypatch.setattr("builtins.open", _failing_open(errno.EACCES))
+    with atomic_write(tmp_path / "out") as fh:
+        fh.write(b"new")
+    monkeypatch.undo()
+    assert (tmp_path / "out").read_bytes() == b"new"
+
+
+def test_atomic_write_keeps_old_file_when_the_disk_is_full(tmp_path, monkeypatch):
+    (tmp_path / "out").write_bytes(b"old")
+    monkeypatch.setattr("builtins.open", _failing_open(errno.ENOSPC))
+    with pytest.raises(OSError):
+        with atomic_write(tmp_path / "out") as fh:
+            fh.write(b"new")
+    monkeypatch.undo()
+    assert (tmp_path / "out").read_bytes() == b"old"
+
+
+def test_atomic_write_to_a_file_that_cannot_be_swapped(tmp_path, monkeypatch):
+    """A bind-mounted file (common in containers) refuses os.replace."""
+    (tmp_path / "out").write_bytes(b"old")
+
+    def busy(source, target):
+        raise OSError(errno.EBUSY, "Device or resource busy", source)
+    monkeypatch.setattr(os, "replace", busy)
+    with atomic_write(tmp_path / "out") as fh:
+        fh.write(b"new")
+    assert (tmp_path / "out").read_bytes() == b"new"
+    assert os.listdir(tmp_path) == ["out"]
+
+
+@pytest.mark.parametrize("action", ["compress", "decompress"])
+def test_failed_write_keeps_existing_output(tmp_path, monkeypatch, action):
+    (tmp_path / "in").write_bytes(TEXT)
+    orchestrator = CompressionOrchestrator()
+    orchestrator.compress_file(str(tmp_path / "in"), str(tmp_path / "x.air"))
+    (tmp_path / "out").write_bytes(b"old")
+
+    def full(source, target):
+        raise OSError(errno.ENOSPC, "No space left on device")
+    monkeypatch.setattr(os, "replace", full)
+    source = "in" if action == "compress" else "x.air"
+    with pytest.raises(OSError):
+        getattr(orchestrator, action + "_file")(str(tmp_path / source), str(tmp_path / "out"))
+    assert (tmp_path / "out").read_bytes() == b"old"
 
 
 # --- new AIR1 files --------------------------------------------------------
@@ -128,19 +240,49 @@ def test_atomic_write_does_not_replace_devices():
     ("traditional_zstd", b""),
     # one column: with several, the compressor reorders them and verification refuses it
     ("semantic_json", json.dumps([{"id": i * 3} for i in range(900)]).encode()),
-    ("procedural_gradient", gradient_png()),
-], ids=["zstd", "brotli", "lzma", "empty", "json", "gradient"])
+], ids=["zstd", "brotli", "lzma", "empty", "json"])
 def test_every_strategy_opens_again(tmp_path, strategy, data):
     (tmp_path / "in").write_bytes(data)
     orchestrator = orchestrator_using(strategy)
     result = orchestrator.compress_file(str(tmp_path / "in"), str(tmp_path / "x.air"))
     assert result.strategy_name == strategy
+    metadata = AirFileFormat.read(tmp_path / "x.air")["metadata"]
+    assert metadata["strategy_name"] == strategy
+    assert metadata["sha256"] == hashlib.sha256(data).hexdigest()
     with warnings.catch_warnings():
         warnings.simplefilter("error", IntegrityWarning)
         size = CompressionOrchestrator().decompress_file(
             str(tmp_path / "x.air"), str(tmp_path / "out"))
     assert (tmp_path / "out").read_bytes() == data
     assert size == len(data)
+
+
+def test_gradient_is_not_used_for_new_files(tmp_path):
+    """Redrawn PNG bytes depend on the zlib build, so they may differ elsewhere."""
+    (tmp_path / "in").write_bytes(gradient_png())
+    with pytest.raises(CompressionError):
+        orchestrator_using("procedural_gradient").compress_file(
+            str(tmp_path / "in"), str(tmp_path / "x.air"))
+
+
+def test_rebuilding_strategies_are_verified_even_when_verification_is_off(tmp_path):
+    data = json.dumps([{"id": i, "name": f"n{i % 5}"} for i in range(900)], indent=2).encode()
+    (tmp_path / "in").write_bytes(data)
+    orchestrator = orchestrator_using("semantic_json")
+    orchestrator._config = AirOneConfig(always_verify=False)
+    with pytest.raises(CompressionError):  # it cannot reproduce the indentation
+        orchestrator.compress_file(str(tmp_path / "in"), str(tmp_path / "x.air"))
+
+
+@posix_only
+def test_air_file_can_be_read_from_a_pipe(tmp_path):
+    blob = make_air(tmp_path, TEXT)
+    assert len(blob) < 4096  # fits in the pipe buffer
+    reader, writer = os.pipe()
+    os.write(writer, blob)
+    os.close(writer)
+    CompressionOrchestrator().decompress_file(reader, str(tmp_path / "out"))
+    assert (tmp_path / "out").read_bytes() == TEXT
 
 
 def restore_or_error(tmp_path, blob):
@@ -192,6 +334,21 @@ def test_truncated_and_foreign_files_are_rejected(tmp_path):
     assert restore_or_error(tmp_path, b"just some text " * 100) is None
 
 
+@pytest.mark.parametrize("metadata", [b"[1, 2]", b"null", b"[" * 100_000, b"\xff"],
+                         ids=["list", "null", "deep", "not-utf8"])
+def test_damaged_metadata_is_rejected(tmp_path, metadata):
+    header = struct.pack("<4sHQQQ", b"AIR1", 1, 1, 0, len(metadata))
+    assert restore_or_error(tmp_path, header.ljust(512, b"\0") + metadata) is None
+
+
+@pytest.mark.parametrize("lengths", [(2 ** 60, 2), (0, 2 ** 60), (2 ** 63, 2 ** 63)])
+def test_impossible_lengths_are_rejected_before_reading(tmp_path, lengths):
+    header = struct.pack("<4sHQQQ", b"AIR1", 1, 1, *lengths)
+    (tmp_path / "x.air").write_bytes(header.ljust(512, b"\0") + b"{}")
+    with pytest.raises(AirOneError, match="truncated"):
+        AirFileFormat.read(tmp_path / "x.air")
+
+
 # --- AIR1 files written by older versions -----------------------------------
 
 @pytest.mark.parametrize("compressor", [ZstdCompressor(), BrotliCompressor(), LZMACompressor()],
@@ -215,3 +372,60 @@ def test_old_gradient_files_open_with_a_stronger_warning(tmp_path):
 def test_registry_covers_every_strategy_old_files_can_name():
     assert {"traditional_zstd", "traditional_brotli", "traditional_lzma",
             "procedural_gradient"} <= set(_build_default_registry().list_names())
+
+
+def test_every_old_file_in_a_batch_is_reported(tmp_path):
+    for name in ("one", "two", "three"):
+        write_legacy_air(tmp_path / f"{name}.air", ZstdCompressor().compress(TEXT))
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("default")
+        for name in ("one", "two", "three"):
+            CompressionOrchestrator().decompress_file(
+                str(tmp_path / f"{name}.air"), str(tmp_path / name))
+    messages = [str(w.message) for w in caught if w.category is IntegrityWarning]
+    assert [name in m for name, m in zip(("one", "two", "three"), messages)] == [True] * 3
+
+
+def test_old_file_with_wrong_length_is_rejected(tmp_path):
+    result = ZstdCompressor().compress(TEXT)
+    result.original_size += 1
+    write_legacy_air(tmp_path / "old.air", result)
+    with pytest.raises(AirOneError):
+        CompressionOrchestrator().decompress_file(str(tmp_path / "old.air"), str(tmp_path / "out"))
+
+
+def test_unverifiable_file_does_not_replace_a_different_file(tmp_path):
+    original = png()
+    write_legacy_air(tmp_path / "p.png.air", GradientCompressor().compress(gradient_png()))
+    (tmp_path / "p.png").write_bytes(original)
+    with pytest.raises(AirOneError, match="already exists"):
+        CompressionOrchestrator().decompress_file(
+            str(tmp_path / "p.png.air"), str(tmp_path / "p.png"))
+    assert (tmp_path / "p.png").read_bytes() == original
+
+
+@pytest.mark.parametrize("existing", [b"", TEXT], ids=["empty", "same"])
+def test_unverifiable_file_may_replace_an_empty_or_equal_file(tmp_path, existing):
+    write_legacy_air(tmp_path / "old.air", ZstdCompressor().compress(TEXT))
+    (tmp_path / "old").write_bytes(existing)
+    with pytest.warns(IntegrityWarning):
+        CompressionOrchestrator().decompress_file(str(tmp_path / "old.air"), str(tmp_path / "old"))
+    assert (tmp_path / "old").read_bytes() == TEXT
+
+
+# --- streaming files --------------------------------------------------------
+
+def test_damaged_stream_is_rejected_and_keeps_existing_output(tmp_path):
+    rng = random.Random(2)
+    (tmp_path / "in").write_bytes(bytes(rng.getrandbits(8) for _ in range(40_000)))
+    stream = StreamingCompressor(window_size=16_384)
+    stream.compress_file(str(tmp_path / "in"), str(tmp_path / "s.air"))
+    blob = bytearray((tmp_path / "s.air").read_bytes())
+    blob[-100] ^= 1
+    (tmp_path / "s.air").write_bytes(blob)
+    (tmp_path / "out").write_bytes(b"old")
+    with pytest.raises(AirOneError):
+        stream.decompress_file(str(tmp_path / "s.air"), str(tmp_path / "out"))
+    assert (tmp_path / "out").read_bytes() == b"old"
+    with pytest.raises(AirOneError):
+        stream.decompress_window(str(tmp_path / "s.air"), 2)

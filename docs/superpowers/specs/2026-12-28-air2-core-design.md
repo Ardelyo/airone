@@ -1,6 +1,6 @@
 # Desain: inti AIR2 (tahap 0 dan 1)
 
-*28 Desember 2026. Status: menunggu persetujuan. Belum ada kode produk.*
+*28 Desember 2026. Status: disetujui 28 Desember 2026. Tahap 0 dikerjakan lebih dulu.*
 Dasar angka: [laporan riset AIR2](../../research/air2/README.md).
 
 ## Tujuan
@@ -75,7 +75,11 @@ Rust tidak bisa ditambahkan di atas paket yang belum bisa dipasang. Semua temuan
 | **Python 3.8 dijanjikan, tapi `import airone` sudah gagal di sana**, dan PyO3 terbaru tidak mendukungnya | Minimum menjadi Python 3.9 |
 | 4 tes LSH gagal karena `OverflowError` dengan NumPy 2.5 | Hitung hash dalam `uint64` |
 
-**Akibat yang perlu diketahui:** strategi gradient hanya akan terpilih kalau hasilnya benar-benar identik. Klaim "640×" untuk gradient di README harus diukur ulang dan dikoreksi. Bukti "perbedaan nol" untuk foto tetap benar; file itu kembali identik saat diuji.
+**Perubahan saat pengerjaan:** strategi gradient tidak dipakai lagi untuk file baru, hanya untuk membuka file lama. Desain awalnya membolehkannya kalau hasilnya identik. Peninjauan menunjukkan bahwa byte PNG hasil gambar ulang bergantung pada zlib di komputer penerima, sehingga file bisa gagal dibuka di tempat lain. Tahap 1 tidak terpengaruh, karena `preflate-rs` membawa kodenya sendiri.
+
+**Tambahan:** file lama tanpa hash tidak boleh menimpa file yang sudah ada dengan isi berbeda.
+
+**Akibat yang perlu diketahui:** Klaim "640×" untuk gradient di README harus diukur ulang dan dikoreksi. Bukti "perbedaan nol" untuk foto tetap benar; file itu kembali identik saat diuji.
 
 **File AIR1 lama** tetap dibuka. Yang tidak punya hash diberi catatan "tidak bisa diverifikasi". Khusus gradient, catatannya lebih tegas: hasilnya gambar ulang yang mungkin tidak identik dengan aslinya. API memakai `warnings.warn`; CLI dan GUI menampilkannya.
 

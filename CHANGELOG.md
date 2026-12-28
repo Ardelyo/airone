@@ -9,9 +9,14 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Fixed
 - **Files that could not be opened again.** `.air` files written with the gradient, Brotli or LZMA strategy did not record their strategy, so decompressing failed. Existing files of this kind open again.
+- **Gradient files that opened on one computer only.** The strategy redraws the PNG, and the resulting bytes depend on the installed zlib. New files no longer use it; older ones still open.
 - **Images that changed slightly.** PNG files whose pixels differed by up to two levels passed as lossless. The comparison is now byte for byte.
-- **Undetected damage.** `.air` files had no checksum, so a damaged file could be restored wrongly without an error. New files store the SHA-256 of the original.
+- **Undetected damage.** `.air` files had no checksum, so a damaged file could be restored wrongly without an error. New files store the SHA-256 of the original. `StreamingCompressor.decompress_window` now checks its window too.
 - A failed compress or decompress no longer overwrites an existing output file.
+- Restoring a file from an older version no longer replaces an existing file with different content.
+- `always_verify=False` no longer skips the check for strategies that can be inexact.
+- `airone --version` and the installed package report the same version.
+- `pytest` finds the `scripts` folder when run as in CI.
 - `pip install .` works: the build backend was invalid, nine packages were left out, and `psutil` was not declared.
 - LSH signatures overflowed on NumPy 2 and lost precision on NumPy 1.
 

@@ -6,6 +6,7 @@ Drives the full compression pipeline end-to-end:
 
 from __future__ import annotations
 
+import os
 import warnings
 from dataclasses import dataclass
 from typing import Optional
@@ -72,38 +73,48 @@ def _strategy_of(metadata: dict) -> str:
     return "traditional_zstd"
 
 
-def _check_restored(raw_data: bytes, container: dict, strategy_name: str) -> None:
+# Redrawing a gradient runs a PNG encoder, and its bytes depend on the zlib
+# build of the machine. A file that is exact here could be unreadable elsewhere,
+# so the strategy only opens files that older versions wrote.
+_READ_ONLY_STRATEGIES = {"procedural_gradient"}
+
+
+def _check_restored(raw_data: bytes, container: dict, strategy_name: str) -> Optional[str]:
     """
-    Raise if *raw_data* is not the original file; warn if that is unknowable
-    because an older version wrote the container without a hash.
+    Raise if *raw_data* is known to be wrong. Return None if it is proven equal
+    to the original, or else (for files from older versions, which have no
+    hash) the reason why that is unknown.
     """
     expected_hash = container["metadata"].get("sha256")
-
-    if expected_hash is None and strategy_name == "procedural_gradient":
-        # Redrawn from colours; older versions accepted small pixel differences
-        warnings.warn(
-            "This image was saved by an older AirOne version, which redraws gradients. "
-            "The restored file may not be identical to the original.",
-            IntegrityWarning,
-            stacklevel=4,
-        )
-        return
-
-    if len(raw_data) != container["original_size"] or (
-        expected_hash is not None and get_hash(raw_data) != expected_hash
-    ):
-        raise DecompressionError(
-            "The restored data does not match the original file. "
-            "The .air file is damaged, so nothing was written."
-        )
+    same_length = len(raw_data) == container["original_size"]
 
     if expected_hash is None:
-        warnings.warn(
-            "This file was saved by an older AirOne version without a checksum. "
-            "The restored file cannot be verified.",
-            IntegrityWarning,
-            stacklevel=4,
-        )
+        if strategy_name == "procedural_gradient" or (
+            strategy_name == "semantic_json" and not same_length
+        ):
+            # Rebuilt from its meaning; older versions accepted small differences
+            return ("It was saved by an older AirOne version that rebuilt this kind of "
+                    "file. The restored file may not be identical to the original.")
+        if same_length:
+            return ("It was saved by an older AirOne version without a checksum. "
+                    "The restored file cannot be verified.")
+    elif same_length and get_hash(raw_data) == expected_hash:
+        return None
+
+    raise DecompressionError(
+        "The restored data does not match the original file. "
+        "The .air file is damaged, so nothing was written."
+    )
+
+
+def _has_other_content(path: str, data: bytes) -> bool:
+    """True if *path* is a non-empty file that differs from *data*."""
+    if not os.path.isfile(path) or os.path.getsize(path) == 0:
+        return False
+    if os.path.getsize(path) != len(data):
+        return True
+    with open(path, "rb") as fh:
+        return fh.read() != data
 
 
 class CompressionOrchestrator:
@@ -156,6 +167,8 @@ class CompressionOrchestrator:
         best_result: Optional[CompressionResult] = None
 
         for candidate in candidates:
+            if candidate.strategy_name in _READ_ONLY_STRATEGIES:
+                continue
             try:
                 # Memory safety check
                 if not self._is_memory_safe(candidate.strategy_name):
@@ -164,8 +177,11 @@ class CompressionOrchestrator:
                 compressor = self._registry.get(candidate.strategy_name)
                 result = compressor.compress(raw_data, analysis)
 
-                # Lossless verification
-                if self._config.always_verify:
+                # Lossless verification. Strategies that rebuild the file from its
+                # meaning can be inexact by design, so those are always checked.
+                if self._config.always_verify or not candidate.strategy_name.startswith(
+                    "traditional_"
+                ):
                     decompressed = compressor.decompress(
                         result.compressed_data, result.metadata
                     )
@@ -220,7 +236,14 @@ class CompressionOrchestrator:
                 f"The .air file is damaged ({strategy_name}: {exc})"
             ) from exc
 
-        _check_restored(raw_data, container, strategy_name)
+        doubt = _check_restored(raw_data, container, strategy_name)
+        if doubt is not None:
+            if _has_other_content(output_path, raw_data):
+                raise DecompressionError(
+                    f"{output_path} already exists and differs from the restored file. "
+                    f"{doubt} Choose another output path to keep both."
+                )
+            warnings.warn(f"{input_path}: {doubt}", IntegrityWarning, stacklevel=3)
 
         with atomic_write(output_path) as fh:
             fh.write(raw_data)

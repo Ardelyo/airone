@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 import pytest
 
-from airone.benchmarks.runner import BenchmarkRunner, BenchmarkReport
+from airone.benchmarks.runner import BenchmarkRecord, BenchmarkRunner, BenchmarkReport
 
 
 @pytest.fixture
@@ -114,3 +114,15 @@ class TestBenchmarkRunner:
         summary = report.strategy_summary()
         assert "traditional_zstd" in summary
         assert summary["traditional_zstd"]["avg_ratio"] > 1.0
+
+
+def test_best_per_file_ignores_results_that_are_not_lossless():
+    def record(strategy, ratio, lossless):
+        return BenchmarkRecord(
+            file_name="a.png", file_size=100, file_format="PNG", strategy=strategy,
+            compressed_size=10, ratio=ratio, compression_ms=1.0, decompression_ms=1.0,
+            peak_memory_kb=1.0, lossless_verified=lossless,
+        )
+
+    report = BenchmarkReport(records=[record("exact", 5.0, True), record("inexact", 50.0, False)])
+    assert report.best_per_file()["a.png"].strategy == "exact"

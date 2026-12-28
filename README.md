@@ -2,8 +2,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" />
-  <img src="https://img.shields.io/badge/tests-146%20passing-brightgreen.svg" />
-  <img src="https://img.shields.io/badge/python-3.8%2B-blue.svg" />
+  <img src="https://img.shields.io/badge/tests-180%20passing-brightgreen.svg" />
+  <img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" />
   <img src="https://img.shields.io/badge/license-MIT-green.svg" />
   <img src="https://img.shields.io/badge/lossless-100%25-brightgreen.svg" />
   <img src="https://img.shields.io/badge/report-Technical%20PDF-orange.svg" />
@@ -30,7 +30,7 @@
 | Similar files (delta) | DeltaEncoder | **11.95×** (91.6% savings) | 130ms |
 | 10MB stream (4MB window) | StreamingCompressor | **10.18×** | 7.3s |
 
-> **All results verified lossless. 141 tests passing.**
+> **All results verified lossless. 180 tests passing.**
 
 ---
 
@@ -60,15 +60,20 @@ AirOne v1.0
 
 ## Installation
 
+Requires Python 3.9 or newer. AirOne is not on PyPI, so install it from source:
+
 ```bash
+git clone https://github.com/Ardelyo/airone
+cd airone
+
 # Core dependencies only
-pip install airone
+pip install .
 
 # With ML/neural codec support
-pip install airone[ml]
+pip install ".[ml]"
 
 # Development environment
-pip install airone[dev]
+pip install -e ".[dev]"
 ```
 
 ---
@@ -174,7 +179,7 @@ airone/
 │   ├── core/                   # Streaming, file format, verification
 │   ├── orchestrator/           # Pipeline orchestrator
 │   └── strategy/               # Strategy registry & selector
-├── tests/                      # 141 tests across all modules
+├── tests/                      # 180 tests across all modules
 ├── scripts/                    # Benchmark & utility scripts
 ├── results/                    # Benchmark output (JSON, CSV)
 ├── examples/                   # Usage examples
@@ -207,7 +212,7 @@ airone/
   <img src="assets/bench_compression_ratios.png" alt="Compression Ratios" width="90%" />
 </p>
 
-> **Note:** The Procedural Gradient strategy achieves 640× compression by storing parametric parameters (start color, end color, size) instead of raw pixel data.
+> **Correction:** The 640× shown for the Procedural Gradient strategy is out of date. It counted only the stored colours, not the whole `.air` file, and the restored image differed by one colour level. AirOne now uses this strategy only when the image comes back byte for byte. Measured on whole files: `gradient_4096.png` shrinks 58× (stored with ZSTD), and a 4096×4096 gradient that redraws exactly shrinks 73×.
 
 ---
 
@@ -217,7 +222,7 @@ airone/
   <img src="assets/bench_speed_scatter.png" alt="Speed vs Ratio Scatter" width="90%" />
 </p>
 
-> ZSTD-19 sits in the sweet spot — high ratio with reasonable speed. Procedural strategy dominates both axes for gradients.
+> ZSTD-19 sits in the sweet spot — high ratio with reasonable speed.
 
 ---
 
@@ -254,7 +259,8 @@ airone/
 AirOne 1.0 incorporates production-grade safety features:
 - **Memory Budgeting**: Integrated `psutil` checks prevent OOM during heavy LZMA/Neural operations.
 - **LSH Deduplication**: $O(n)$ collection analysis at 50+ files/sec.
-- **Lossless Verification**: Every compression cycle is verified by an internal decompress-and-compare loop.
+- **Lossless Verification**: Every compression cycle is verified by an internal decompress-and-compare loop, byte for byte.
+- **Checksums**: Every new `.air` file stores the SHA-256 of the original. A damaged file is refused instead of restored wrongly. Files from older versions still open, with a warning that they cannot be verified.
 
 ---
 

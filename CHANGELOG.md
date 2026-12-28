@@ -5,6 +5,22 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased]
+
+### Fixed
+- **Files that could not be opened again.** `.air` files written with the gradient, Brotli or LZMA strategy did not record their strategy, so decompressing failed. Existing files of this kind open again.
+- **Images that changed slightly.** PNG files whose pixels differed by up to two levels passed as lossless. The comparison is now byte for byte.
+- **Undetected damage.** `.air` files had no checksum, so a damaged file could be restored wrongly without an error. New files store the SHA-256 of the original.
+- A failed compress or decompress no longer overwrites an existing output file.
+- `pip install .` works: the build backend was invalid, nine packages were left out, and `psutil` was not declared.
+- LSH signatures overflowed on NumPy 2 and lost precision on NumPy 1.
+
+### Changed
+- Python 3.9 is now the minimum. Version 3.8 was listed but already failed to import.
+- Files from older versions open with an `IntegrityWarning`, because they have no checksum. Old gradient files get a stronger warning: the restored image may not be identical to the original.
+
+---
+
 ## [1.0.0] - 2026-04-21 — Production Release
 
 ### Added

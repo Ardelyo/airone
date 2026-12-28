@@ -65,8 +65,8 @@ class MinHasher:
         self.shingle_size     = shingle_size
 
         rng = np.random.default_rng(seed=42)   # Fixed seed for reproducibility
-        self._a = rng.integers(1, self._LARGE_PRIME, size=num_permutations)
-        self._b = rng.integers(0, self._LARGE_PRIME, size=num_permutations)
+        self._a = rng.integers(1, self._LARGE_PRIME, size=num_permutations).astype(np.uint64)
+        self._b = rng.integers(0, self._LARGE_PRIME, size=num_permutations).astype(np.uint64)
 
     def signature(self, data: bytes) -> np.ndarray:
         """
@@ -77,9 +77,9 @@ class MinHasher:
 
         for shingle_hash in self._shingle_hashes(data):
             # Vectorised universal hash: h_i = (a_i * x + b_i) mod P
-            hashes = (
-                (self._a * shingle_hash + self._b) % self._LARGE_PRIME
-            ).astype(np.uint64)
+            # Reducing x first keeps every product below 2^62, so uint64 is exact
+            x = np.uint64(shingle_hash % self._LARGE_PRIME)
+            hashes = (self._a * x + self._b) % np.uint64(self._LARGE_PRIME)
             sig = np.minimum(sig, hashes)
 
         return sig

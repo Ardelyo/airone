@@ -6,16 +6,15 @@ use preflate_rs::{PreflateConfig, PreflateStreamProcessor};
 use rayon::prelude::*;
 
 use crate::{
-    catch_panic, jpeg,
+    catch_panic, emit, jpeg,
     plan::{Node, NodeKind, Png, png_data},
+    recipe::LANES,
 };
 
 /// A stream in the form in which it is stored. `range` is its place in the parent.
 pub struct Item {
     pub range: Range<usize>,
     pub kind: ItemKind,
-    /// Estimated bytes saved.
-    saved: i64,
 }
 
 pub enum ItemKind {
@@ -47,14 +46,12 @@ fn unwrap(node: Node, source: &[u8]) -> Option<Item> {
     match node.kind {
         NodeKind::Jpeg { memory_units } => {
             let lepton = jpeg::encode(original, memory_units)?;
-            let saved = original.len() as i64 - lepton.len() as i64;
-            (saved > 0).then_some(Item {
+            (lepton.len() < original.len()).then_some(Item {
                 range: node.range,
                 kind: ItemKind::Jpeg {
                     lepton,
                     memory_units,
                 },
-                saved,
             })
         }
         NodeKind::Deflate {
@@ -77,9 +74,15 @@ fn unwrap(node: Node, source: &[u8]) -> Option<Item> {
                 None => original.len() - trailer,
             };
             let children = unwrap_all(children, &content);
-            let nested: i64 = children.iter().map(|c| c.saved).sum();
-            let saved = estimate(&content, &corrections, stream_len)? + nested;
-            if !is_worth_it(saved, content.len(), corrections.len(), stream_len) {
+            let stored_len = if children.is_empty() {
+                compressed_len(&content)
+            } else {
+                // Together, because many small files only become smaller that way
+                let mut lanes: [Vec<u8>; LANES] = Default::default();
+                emit::operations(&content, &children, lane, &mut lanes);
+                lanes.iter().map(|lane| compressed_len(lane)).sum()
+            };
+            if !is_worth_it(stored_len, content.len(), corrections.len(), stream_len) {
                 return None;
             }
             Some(Item {
@@ -93,7 +96,6 @@ fn unwrap(node: Node, source: &[u8]) -> Option<Item> {
                     stream_len,
                     children,
                 },
-                saved,
             })
         }
     }
@@ -117,16 +119,21 @@ fn find_corrections(stream: &[u8]) -> Option<Vec<u8>> {
     })
 }
 
-/// Bytes saved if this stream were stored on its own.
-pub fn estimate(content: &[u8], corrections: &[u8], stream_len: usize) -> Option<i64> {
-    let compressed = zstd::bulk::compress(content, 6).ok()?.len() + corrections.len();
-    Some(stream_len as i64 - compressed as i64)
+/// Quick estimate of how long `content` is when it is stored.
+pub fn compressed_len(content: &[u8]) -> usize {
+    zstd::bulk::compress(content, 6).map_or(content.len(), |data| data.len())
 }
 
-/// Small streams may lose a little on their own, because they gain from being
-/// compressed together with similar ones.
-pub fn is_worth_it(saved: i64, content: usize, corrections: usize, stream_len: usize) -> bool {
-    let small =
-        stream_len < 1 << 16 && corrections * 12 < stream_len && content * 10 > stream_len * 13;
-    small || saved > -(stream_len as i64 / 50)
+/// `stored_len` is the compressed length of the content. Small streams may lose a
+/// little on their own, because they gain from being compressed with similar ones.
+pub fn is_worth_it(
+    stored_len: usize,
+    content_len: usize,
+    correction_len: usize,
+    stream_len: usize,
+) -> bool {
+    let small = stream_len < 1 << 16
+        && correction_len * 12 < stream_len
+        && content_len * 10 > stream_len * 13;
+    small || stored_len + correction_len < stream_len + stream_len / 50
 }

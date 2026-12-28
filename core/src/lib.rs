@@ -4,6 +4,7 @@
 #![deny(unsafe_code)]
 
 mod container;
+mod emit;
 mod jpeg;
 mod pack;
 mod plan;

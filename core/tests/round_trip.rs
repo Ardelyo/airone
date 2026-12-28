@@ -214,3 +214,24 @@ fn slow_sources_and_errors() {
     let result = pack(&mut &data[..], size, &mut Vec::new(), Mode::Standard, stop);
     assert!(matches!(result, Err(Error::Io(_))));
 }
+
+#[test]
+fn archives_inside_an_archive_are_unwrapped() {
+    let mut random = Random(15);
+    let texts: Vec<_> = (0..12).map(|_| random.text(5 * MIB)).collect();
+    let inner: Vec<_> = texts.iter().map(|text| zip(&[("a.txt", text)])).collect();
+    let members: Vec<_> = inner.iter().map(|data| ("inner.zip", &data[..])).collect();
+    let (_, info) = round_trip(&zip(&members));
+    assert!(info.lanes[1].0 >= 60 * MIB as u64);
+}
+
+#[test]
+fn many_small_files_inside_an_archive_are_judged_together() {
+    let mut random = Random(16);
+    let files: Vec<_> = (0..3000).map(|_| random.text(300)).collect();
+    let members: Vec<_> = files.iter().map(|file| ("a.txt", &file[..])).collect();
+    let inner = zip(&members);
+    let alone = round_trip(&inner).0.len();
+    let nested = round_trip(&zip(&[("inner.zip", &inner)])).0.len();
+    assert!(nested < alone + alone / 20, "{nested} instead of {alone}");
+}

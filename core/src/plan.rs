@@ -73,6 +73,8 @@ struct Budget {
     recipe: usize,
     streams: usize,
     waste: usize,
+    /// A nested stream was left out because it did not fit.
+    refused: bool,
 }
 
 impl Budget {
@@ -103,6 +105,7 @@ pub fn plan(source: &[u8], pdf: bool, long_streams: bool) -> Plan {
         recipe: RECIPE,
         streams: limits::STREAMS,
         waste: WASTE,
+        refused: false,
     };
     let mut nodes: Vec<Node> = Vec::new();
     let mut done = 0;
@@ -135,9 +138,15 @@ pub fn plan(source: &[u8], pdf: bool, long_streams: bool) -> Plan {
                     from = header + 1;
                     continue;
                 }
+                let before = budget.content;
+                let node = with_children(node, 2, &mut budget);
+                if budget.refused && before < CONTENT / 4 * 3 && !nodes.is_empty() {
+                    // An empty group has more room for what is inside
+                    return finish(nodes, header);
+                }
                 done = node.range.end;
                 from = done;
-                nodes.push(with_children(node, 2, &mut budget));
+                nodes.push(node);
             }
             Decoded::TooLong if long_streams => {
                 let Kind::Deflate { start, zlib, xml } = candidate.kind else {
@@ -187,21 +196,27 @@ fn nested(source: &[u8], depth: usize, budget: &mut Budget) -> Vec<Node> {
         let Some(candidate) = scan::next(source, from, pdf) else {
             break;
         };
-        let limit = STREAM.min(budget.content);
+        let limit = STREAM.min(budget.built);
         from = match decode(source, &candidate, limit, &mut budget.waste) {
             Decoded::Node(node) => {
                 let end = node.range.end;
                 // The source of the first child makes the parent a nested stream
                 let parent = if nodes.is_empty() { source.len() } else { 0 };
                 let NodeCost { content, chunks } = node.cost();
-                if budget.take(content, parent, chunks) {
+                // Its source is part of the content already, and is replaced
+                let more = content.saturating_sub(node.range.len());
+                if budget.take(more, content + parent, chunks) {
                     nodes.push(with_children(node, depth + 1, budget));
                 } else {
                     budget.waste = budget.waste.saturating_sub(content);
+                    budget.refused = true;
                 }
                 end
             }
-            Decoded::TooLong => candidate.header + 1,
+            Decoded::TooLong => {
+                budget.refused = true;
+                candidate.header + 1
+            }
             Decoded::Skip(to) => to,
         };
     }

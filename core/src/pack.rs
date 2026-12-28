@@ -1,9 +1,6 @@
 //! Reads a file from front to back and writes it as AIR2.
 
-use std::{
-    io::{Read, Write},
-    ops::Range,
-};
+use std::io::{Read, Write};
 
 use adler2::Adler32;
 use preflate_rs::PreflateStreamProcessor;
@@ -13,12 +10,12 @@ use sha2::{Digest, Sha256};
 use crate::{
     Error, Result, catch_panic,
     container::{Block, BlockKind, GroupEntry, HEADER_LEN, Header, write_footer},
-    limits,
+    emit, limits,
     plan::{self, BUFFER, LongStream},
     rebuild::{Group, Rebuilder, thread_pool},
-    recipe::{self, CORRECTION_LANE, Content, Deflate, JPEG_LANE, LANES, Op, Part},
+    recipe::{self, CORRECTION_LANE, Content, Deflate, Op, Part},
     scan,
-    unwrap::{self, Item, ItemKind},
+    unwrap::{self, Item},
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,7 +215,7 @@ impl Writer<'_> {
     /// Writes `source`, in several groups if it does not fit in one.
     fn group(&mut self, source: &[u8], mut items: Vec<Item>, position: u64) -> Result<()> {
         loop {
-            let (group, item_of_op) = build_group(source, &items);
+            let (group, item_of_op) = emit::group(source, &items);
             match self.try_write(source, &group, position)? {
                 Ok(()) => return Ok(()),
                 Err(Rejected::Wrong(ops)) => {
@@ -316,95 +313,6 @@ impl Writer<'_> {
     }
 }
 
-/// Also returns which item each operation came from.
-fn build_group(source: &[u8], items: &[Item]) -> (Group, Vec<Option<usize>>) {
-    let mut lanes: [Vec<u8>; LANES] = Default::default();
-    let (ops, item_of_op) = emit(source, items, 0, &mut lanes);
-    (Group { lanes, ops }, item_of_op)
-}
-
-fn emit(
-    source: &[u8],
-    items: &[Item],
-    lane: u8,
-    lanes: &mut [Vec<u8>; LANES],
-) -> (Vec<Op>, Vec<Option<usize>>) {
-    let mut ops = Vec::new();
-    let mut item_of_op = Vec::new();
-    let mut done = 0;
-    let copy = |range: Range<usize>, ops: &mut Vec<Op>, lanes: &mut [Vec<u8>; LANES]| {
-        if range.is_empty() {
-            return false;
-        }
-        lanes[usize::from(lane)].extend_from_slice(&source[range.clone()]);
-        ops.push(Op::Raw {
-            lane,
-            len: range.len(),
-        });
-        true
-    };
-    for (i, item) in items.iter().enumerate() {
-        if copy(done..item.range.start, &mut ops, lanes) {
-            item_of_op.push(None);
-        }
-        done = item.range.end;
-        ops.push(emit_item(item, lanes));
-        item_of_op.push(Some(i));
-    }
-    if copy(done..source.len(), &mut ops, lanes) {
-        item_of_op.push(None);
-    }
-    (ops, item_of_op)
-}
-
-fn emit_item(item: &Item, lanes: &mut [Vec<u8>; LANES]) -> Op {
-    match &item.kind {
-        ItemKind::Jpeg {
-            lepton,
-            memory_units,
-        } => {
-            lanes[usize::from(JPEG_LANE)].extend_from_slice(lepton);
-            Op::Jpeg {
-                lepton_len: lepton.len(),
-                output_len: item.range.len(),
-                memory_units: *memory_units,
-            }
-        }
-        ItemKind::Deflate {
-            adler,
-            png,
-            lane,
-            content,
-            corrections,
-            stream_len,
-            children,
-        } => {
-            lanes[usize::from(CORRECTION_LANE)].extend_from_slice(corrections);
-            let stream = Deflate {
-                adler: *adler,
-                part: Part::Whole,
-                content_len: content.len(),
-                correction_len: corrections.len(),
-                stream_len: *stream_len,
-                content: if children.is_empty() {
-                    lanes[usize::from(*lane)].extend_from_slice(content);
-                    Content::Lane(*lane)
-                } else {
-                    Content::Nested(emit(content, children, *lane, lanes).0)
-                },
-            };
-            match png {
-                None => Op::Deflate(stream),
-                Some(png) => Op::Png {
-                    zlib_header: png.zlib_header,
-                    chunks: png.chunks.iter().map(|c| c.len()).collect(),
-                    stream,
-                },
-            }
-        }
-    }
-}
-
 /// Stores the stream at the start of `input` in several groups. Stops early if a part
 /// cannot be handled; what is left is then stored like any other data.
 fn long_stream(
@@ -429,10 +337,12 @@ fn long_stream(
         let is_first = lane.is_none();
 
         if is_first {
-            let saved = unwrap::estimate(content, &result.corrections, stream_len);
-            let worth_it = saved.is_some_and(|saved| {
-                unwrap::is_worth_it(saved, content.len(), result.corrections.len(), stream_len)
-            });
+            let worth_it = unwrap::is_worth_it(
+                unwrap::compressed_len(content),
+                content.len(),
+                result.corrections.len(),
+                stream_len,
+            );
             if !worth_it {
                 return Ok(());
             }

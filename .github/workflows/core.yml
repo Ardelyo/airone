@@ -1,0 +1,135 @@
+# Tests the Rust core and builds its wheels. When the owner publishes a release, the
+# wheels and their checksums are attached to it.
+name: AirOne core
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build — ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: &platforms
+          - { name: linux-x64, runner: ubuntu-latest }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm }
+          - { name: windows-x64, runner: windows-latest }
+          - { name: macos-arm64, runner: macos-latest }
+          - { name: macos-x64, runner: macos-15-intel }
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test
+        working-directory: core
+        # The vendored libraries need Rust 1.99.1 or newer
+        run: |
+          rustup update --no-self-update stable
+          cargo test --release --locked
+
+      - name: Build wheel
+        uses: PyO3/maturin-action@v1
+        with:
+          working-directory: core
+          args: --release --locked --out dist
+          manylinux: auto
+
+      - name: Pack samples
+        shell: bash
+        run: |
+          pip install core/dist/*.whl
+          python scripts/check_core.py pack samples
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheel-${{ matrix.name }}
+          path: core/dist/*.whl
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: samples-${{ matrix.name }}
+          path: samples/
+          if-no-files-found: error
+
+  open:
+    name: Open everywhere — ${{ matrix.name }}
+    needs: build
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: *platforms
+
+    steps:
+      - uses: actions/checkout@v4
+
+      # The oldest version that is supported, to prove that one wheel fits all
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.name == 'macos-arm64' && '3.10' || '3.9' }}
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheel-${{ matrix.name }}
+          path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: samples-*
+          path: samples
+
+      - name: Open the samples of every platform
+        shell: bash
+        run: |
+          pip install dist/*.whl
+          python scripts/check_core.py open samples
+
+      - name: Test AirOne with the core
+        shell: bash
+        env:
+          AIRONE_REQUIRE_CORE: "1"
+        run: |
+          pip install -e ".[dev]"
+          pytest tests/test_air2.py --tb=short -q
+
+  attach:
+    name: Attach wheels to the release
+    if: github.event_name == 'release'
+    needs: open
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: wheel-*
+          path: dist
+          merge-multiple: true
+
+      - name: Upload
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          sha256sum *.whl > SHA256SUMS
+          cat SHA256SUMS
+          gh release upload "$TAG" *.whl SHA256SUMS

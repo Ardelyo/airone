@@ -75,7 +75,7 @@ Rust tidak bisa ditambahkan di atas paket yang belum bisa dipasang. Semua temuan
 | **Python 3.8 dijanjikan, tapi `import airone` sudah gagal di sana**, dan PyO3 terbaru tidak mendukungnya | Minimum menjadi Python 3.9 |
 | 4 tes LSH gagal karena `OverflowError` dengan NumPy 2.5 | Hitung hash dalam `uint64` |
 
-**Akibat yang perlu diketahui:** strategi gradient hanya akan terpilih kalau hasilnya benar-benar identik. Klaim "640×" dan "perbedaan nol" di README harus diukur ulang dan dikoreksi.
+**Akibat yang perlu diketahui:** strategi gradient hanya akan terpilih kalau hasilnya benar-benar identik. Klaim "640×" untuk gradient di README harus diukur ulang dan dikoreksi. Bukti "perbedaan nol" untuk foto tetap benar; file itu kembali identik saat diuji.
 
 **File AIR1 lama** tetap dibuka. Yang tidak punya hash diberi catatan "tidak bisa diverifikasi". Khusus gradient, catatannya lebih tegas: hasilnya gambar ulang yang mungkin tidak identik dengan aslinya. API memakai `warnings.warn`; CLI dan GUI menampilkannya.
 

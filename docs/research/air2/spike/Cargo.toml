@@ -1,0 +1,17 @@
+[package]
+name="airx"
+version="0.0.0"
+edition="2021"
+[dependencies]
+preflate-rs="0.7.6"
+lepton_jpeg="0.5.9"
+zstd={version="0.13",features=["zstdmt"]}
+liblzma={version="0.4",features=["static"]}
+rayon="1"
+sha2="0.10"
+crc32fast="1"
+adler2="2"
+flate2={version="1",default-features=false,features=["zlib-ng"]}
+[profile.release]
+opt-level=3
+debug=false

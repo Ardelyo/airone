@@ -25,3 +25,8 @@ class StrategyError(AirOneError):
 class ReferenceNotFoundError(AirOneError):
     """Raised when reference DB lookup fails"""
     pass
+
+
+class IntegrityWarning(UserWarning):
+    """A file was restored, but AirOne cannot prove it equals the original"""
+    pass

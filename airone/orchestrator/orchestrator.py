@@ -6,7 +6,7 @@ Drives the full compression pipeline end-to-end:
 
 from __future__ import annotations
 
-import time
+import warnings
 from dataclasses import dataclass
 from typing import Optional
 
@@ -18,9 +18,16 @@ from airone.compressors.procedural.gradient import GradientCompressor
 from airone.compressors.traditional.zstd import ZstdCompressor
 from airone.compressors.semantic.pdf import PDFSemanticCompressor
 from airone.compressors.semantic.json_semantic import SemanticJSONCompressor
+from airone.core.atomic import atomic_write
 from airone.core.file_format import AirFileFormat
-from airone.core.verification import verify_lossless
-from airone.exceptions import CompressionError, VerificationError
+from airone.core.verification import get_hash, verify_lossless
+from airone.exceptions import (
+    AirOneError,
+    CompressionError,
+    DecompressionError,
+    IntegrityWarning,
+    VerificationError,
+)
 from airone.strategy.registry import StrategyRegistry
 from airone.strategy.selector import StrategySelector
 
@@ -43,6 +50,60 @@ def _build_default_registry() -> StrategyRegistry:
     registry.register(PDFSemanticCompressor())
     registry.register(SemanticJSONCompressor())
     return registry
+
+
+# Older versions did not store the strategy name for these compressors, but
+# each one leaves its own key in the metadata.
+_STRATEGY_BY_LEGACY_KEY = {
+    "kind":    "procedural_gradient",
+    "quality": "traditional_brotli",
+    "preset":  "traditional_lzma",
+}
+
+
+def _strategy_of(metadata: dict) -> str:
+    """Name of the strategy that must decode a container with this metadata."""
+    name = metadata.get("strategy_name") or metadata.get("strategy")
+    if name:
+        return str(name)
+    for key, legacy_name in _STRATEGY_BY_LEGACY_KEY.items():
+        if key in metadata:
+            return legacy_name
+    return "traditional_zstd"
+
+
+def _check_restored(raw_data: bytes, container: dict, strategy_name: str) -> None:
+    """
+    Raise if *raw_data* is not the original file; warn if that is unknowable
+    because an older version wrote the container without a hash.
+    """
+    expected_hash = container["metadata"].get("sha256")
+
+    if expected_hash is None and strategy_name == "procedural_gradient":
+        # Redrawn from colours; older versions accepted small pixel differences
+        warnings.warn(
+            "This image was saved by an older AirOne version, which redraws gradients. "
+            "The restored file may not be identical to the original.",
+            IntegrityWarning,
+            stacklevel=4,
+        )
+        return
+
+    if len(raw_data) != container["original_size"] or (
+        expected_hash is not None and get_hash(raw_data) != expected_hash
+    ):
+        raise DecompressionError(
+            "The restored data does not match the original file. "
+            "The .air file is damaged, so nothing was written."
+        )
+
+    if expected_hash is None:
+        warnings.warn(
+            "This file was saved by an older AirOne version without a checksum. "
+            "The restored file cannot be verified.",
+            IntegrityWarning,
+            stacklevel=4,
+        )
 
 
 class CompressionOrchestrator:
@@ -129,7 +190,12 @@ class CompressionOrchestrator:
         if best_result is None:
             raise CompressionError(f"All strategies failed for: {input_path}")
 
-        # 5. Write .air file
+        # 5. Write .air file, with what decompress_file needs to open and check it
+        best_result.metadata = {
+            **best_result.metadata,
+            "strategy_name": best_result.strategy_name,
+            "sha256": get_hash(raw_data),
+        }
         AirFileFormat.write(output_path, best_result)
 
         return best_result
@@ -140,15 +206,23 @@ class CompressionOrchestrator:
         Returns the number of bytes written.
         """
         container = AirFileFormat.read(input_path)
-        strategy_name = container["metadata"]["strategy_name"] if "strategy_name" in container["metadata"] else container["metadata"].get("strategy", list(self._registry.list_names())[0])
+        metadata = container["metadata"]
+        strategy_name = _strategy_of(metadata)
 
-        compressor = self._registry.get(strategy_name)
-        raw_data = compressor.decompress(
-            container["compressed_data"],
-            container["metadata"],
-        )
+        try:
+            raw_data = self._registry.get(strategy_name).decompress(
+                container["compressed_data"], metadata
+            )
+        except AirOneError:
+            raise
+        except Exception as exc:
+            raise DecompressionError(
+                f"The .air file is damaged ({strategy_name}: {exc})"
+            ) from exc
 
-        with open(output_path, "wb") as fh:
+        _check_restored(raw_data, container, strategy_name)
+
+        with atomic_write(output_path) as fh:
             fh.write(raw_data)
 
         return len(raw_data)

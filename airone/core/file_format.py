@@ -1,5 +1,8 @@
-import struct
 import json
+import os
+import struct
+
+from .atomic import atomic_write
 from ..exceptions import FormatError
 from ..compressors.base import CompressionResult
 
@@ -15,7 +18,7 @@ class AirFileFormat:
     @staticmethod
     def write(output_path, result: CompressionResult):
         """Write .air file"""
-        with open(output_path, 'wb') as f:
+        with atomic_write(output_path) as f:
             # 1. Prepare header
             # For simplicity in Phase 1, we use a basic header format
             # Magic + Version + Original Size + Compressed Size + Metadata Len
@@ -52,8 +55,17 @@ class AirFileFormat:
             if version != AirFileFormat.VERSION:
                 raise FormatError(f"Unsupported AirOne format version: {version}")
                 
+            # Checked before reading, so a damaged length cannot exhaust memory
+            if AirFileFormat.HEADER_SIZE + meta_len + comp_size > os.fstat(f.fileno()).st_size:
+                raise FormatError("The .air file is truncated or damaged")
+
             metadata_bytes = f.read(meta_len)
-            metadata = json.loads(metadata_bytes.decode('utf-8'))
+            try:
+                metadata = json.loads(metadata_bytes.decode('utf-8'))
+            except (ValueError, RecursionError) as exc:
+                raise FormatError("The .air metadata is damaged") from exc
+            if not isinstance(metadata, dict):
+                raise FormatError("The .air metadata is damaged")
             
             compressed_data = f.read(comp_size)
             

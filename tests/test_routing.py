@@ -1,12 +1,10 @@
-import pytest
-import tempfile
-import os
+from PIL import Image
 
 from scripts.deep_benchmark import CORPUS_DIR, gen_gradient_png
 from airone.orchestrator.orchestrator import CompressionOrchestrator
 from airone.compressors.procedural.gradient import GradientCompressor
 
-def test_gradient_routing():
+def test_gradient_routing(tmp_path):
     """Verify that a gradient image routes to procedural_gradient correctly."""
     gradient_path = CORPUS_DIR / "gradient_4096.png"
     if not gradient_path.exists():
@@ -26,15 +24,24 @@ def test_gradient_routing():
     compressor = GradientCompressor()
     assert compressor.can_handle(analysis) is True
 
-    # Compress end to end and assert the strategy names
-    with tempfile.NamedTemporaryFile(suffix=".air", delete=False) as f:
-        out_path = f.name
-        
-    try:
-        result = orch.compress_file(str(gradient_path), out_path)
-        assert result.strategy_name == "procedural_gradient"
-        # On a large image: gradient_params are ~200 bytes vs MB of raw pixels
-        assert result.ratio > 200.0
-    finally:
-        if os.path.exists(out_path):
-            os.remove(out_path)
+    # This file is only close to a gradient: redrawing it changes one colour by one
+    # level. It must therefore be stored another way and come back unchanged.
+    original = gradient_path.read_bytes()
+    air_path, out_path = tmp_path / "g.air", tmp_path / "g.png"
+    result = orch.compress_file(str(gradient_path), str(air_path))
+    assert result.strategy_name != "procedural_gradient"
+    orch.decompress_file(str(air_path), str(out_path))
+    assert out_path.read_bytes() == original
+
+
+def test_gradient_that_redraws_exactly_uses_the_gradient_strategy(tmp_path):
+    image = Image.new("RGB", (4096, 512))
+    image.putdata([(round(255 * (x / 4095)),) * 3 for _ in range(512) for x in range(4096)])
+    source, air_path, out_path = tmp_path / "g.png", tmp_path / "g.air", tmp_path / "o.png"
+    image.save(source)
+
+    orch = CompressionOrchestrator()
+    result = orch.compress_file(str(source), str(air_path))
+    assert result.strategy_name == "procedural_gradient"
+    orch.decompress_file(str(air_path), str(out_path))
+    assert out_path.read_bytes() == source.read_bytes()

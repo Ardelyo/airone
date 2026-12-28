@@ -16,7 +16,6 @@ from airone.compressors.traditional.brotli import BrotliCompressor
 from airone.compressors.traditional.lzma import LZMACompressor
 from airone.compressors.traditional.zstd import ZstdCompressor
 from airone.core.atomic import atomic_write
-from airone.core.file_format import AirFileFormat
 from airone.core.verification import verify_lossless
 from airone.exceptions import AirOneError, IntegrityWarning
 from airone.orchestrator.orchestrator import CompressionOrchestrator, _build_default_registry

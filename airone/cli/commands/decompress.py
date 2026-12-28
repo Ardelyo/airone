@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import click
 from airone.api import AirOne
+from airone.core.notices import call_with_notices
 
 
 @click.command("decompress")
@@ -24,7 +25,7 @@ def decompress_command(input_file: str, output: str | None, verbose: bool) -> No
 
     with click.progressbar(length=100, label="Decompressing") as bar:
         try:
-            size = airone.decompress_file(input_file, output)
+            size, notices = call_with_notices(airone.decompress_file, input_file, output)
             bar.update(100)
         except Exception as exc:
             raise click.ClickException(str(exc))
@@ -33,4 +34,6 @@ def decompress_command(input_file: str, output: str | None, verbose: bool) -> No
     click.secho("  Decompression Complete", fg="green", bold=True)
     click.echo(f"  {'Output':<15} {output}")
     click.echo(f"  {'Size':<15} {size:,} bytes")
+    for notice in notices:
+        click.secho(f"  Warning: {notice}", fg="yellow")
     click.echo()

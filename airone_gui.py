@@ -417,14 +417,15 @@ class AirOneGUI:
         def _run() -> None:
             try:
                 from airone.api import AirOne
-                size = AirOne().decompress_file(src, dst)
-                self.root.after(0, self._decompress_done, size, dst)
+                from airone.core.notices import call_with_notices
+                size, notices = call_with_notices(AirOne().decompress_file, src, dst)
+                self.root.after(0, self._decompress_done, size, dst, notices)
             except Exception as exc:
                 self.root.after(0, self._show_error, str(exc))
 
         threading.Thread(target=_run, daemon=True).start()
 
-    def _decompress_done(self, size, dst: str) -> None:
+    def _decompress_done(self, size, dst: str, notices: list) -> None:
         self._lock(False)
         self._log_w("\n  ✔  Decompression complete!\n", "ok")
         try:
@@ -432,6 +433,8 @@ class AirOneGUI:
                 self._log_w(f"  Restored  : {size:>14,} bytes\n")
         except Exception:
             pass
+        for notice in notices:
+            self._log_w(f"  Warning   : {notice}\n", "warn")
         self._log_w(f"  Saved to  : {dst}\n", "dim")
         self._log_w("─────────────────────────────────────────────\n", "head")
         self._set_file(dst)

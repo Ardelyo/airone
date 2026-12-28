@@ -1,0 +1,180 @@
+//! The Python module `airone_core`. Sources and outputs are binary file objects, so
+//! that Python decides how files are opened and replaced.
+
+use std::io::{self, BufReader, BufWriter, Read, Write};
+
+use pyo3::{
+    create_exception,
+    exceptions::{PyException, PyValueError},
+    prelude::*,
+    types::{PyBytes, PyDict},
+};
+
+use crate::{Error, Mode, Result};
+
+create_exception!(
+    airone_core,
+    CoreError,
+    PyException,
+    "An AIR2 operation failed."
+);
+create_exception!(
+    airone_core,
+    DamagedError,
+    CoreError,
+    "The AIR2 file is damaged."
+);
+create_exception!(
+    airone_core,
+    TooLargeError,
+    CoreError,
+    "The original is larger than max_output. The second argument is its size."
+);
+
+impl From<Error> for PyErr {
+    fn from(error: Error) -> Self {
+        let message = error.to_string();
+        match error {
+            // Gives back the exception that a file object raised
+            Error::Io(error) => error.into(),
+            Error::Damaged(_) => DamagedError::new_err(message),
+            Error::TooLarge { original_size } => TooLargeError::new_err((message, original_size)),
+            Error::SourceChanged | Error::Internal(_) => CoreError::new_err(message),
+        }
+    }
+}
+
+const BUFFER: usize = 1 << 20;
+
+struct Source(Py<PyAny>);
+
+impl Read for Source {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        Python::attach(|py| {
+            let data = self.0.call_method1(py, "read", (buf.len(),))?;
+            let data = data
+                .bind(py)
+                .cast::<PyBytes>()
+                .map_err(PyErr::from)?
+                .as_bytes();
+            if data.len() > buf.len() {
+                return Err(io::Error::other("read() returned too much"));
+            }
+            buf[..data.len()].copy_from_slice(data);
+            Ok(data.len())
+        })
+    }
+}
+
+struct Output(Py<PyAny>);
+
+impl Write for Output {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        Python::attach(|py| {
+            let written = self.0.call_method1(py, "write", (PyBytes::new(py, buf),))?;
+            Ok(written.extract::<usize>(py)?)
+        })
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// Calls `callback` and lets Ctrl-C through.
+fn report(callback: Option<&Py<PyAny>>, done: u64, total: u64) -> Result<()> {
+    Python::attach(|py| {
+        py.check_signals()?;
+        if let Some(callback) = callback {
+            callback.call1(py, (done, total))?;
+        }
+        Ok::<_, PyErr>(())
+    })
+    .map_err(|error| Error::Io(io::Error::other(error)))
+}
+
+/// Read exactly `size` bytes from `src` and write them to `out` as an AIR2 file.
+/// `mode` is "standard" or "small". `progress` is called with the number of bytes
+/// that are done and `size`. Returns the size of the AIR2 file.
+#[pyfunction]
+#[pyo3(signature = (src, size, out, mode = "standard", progress = None))]
+fn pack(
+    py: Python,
+    src: Py<PyAny>,
+    size: u64,
+    out: Py<PyAny>,
+    mode: &str,
+    progress: Option<Py<PyAny>>,
+) -> PyResult<u64> {
+    let mode = match mode {
+        "standard" => Mode::Standard,
+        "small" => Mode::Small,
+        _ => {
+            return Err(PyValueError::new_err(
+                "mode must be \"standard\" or \"small\"",
+            ));
+        }
+    };
+    py.detach(|| {
+        let mut out = BufWriter::with_capacity(BUFFER, Output(out));
+        let progress = &mut |done| report(progress.as_ref(), done, size);
+        let mut src = BufReader::with_capacity(BUFFER, Source(src));
+        let summary = crate::pack(&mut src, size, &mut out, mode, progress)?;
+        out.flush()?;
+        Ok(summary.packed_size)
+    })
+}
+
+/// Restore the AIR2 file `src` to `out` and return the original size. What was
+/// written to `out` is only valid if this returns. `max_output` limits the size.
+#[pyfunction]
+#[pyo3(signature = (src, out, max_output = None, progress = None))]
+fn unpack(
+    py: Python,
+    src: Py<PyAny>,
+    out: Py<PyAny>,
+    max_output: Option<u64>,
+    progress: Option<Py<PyAny>>,
+) -> PyResult<u64> {
+    py.detach(|| {
+        let mut out = BufWriter::with_capacity(BUFFER, Output(out));
+        let progress = &mut |done, total| report(progress.as_ref(), done, total);
+        let mut src = BufReader::with_capacity(BUFFER, Source(src));
+        let size = crate::unpack(&mut src, &mut out, max_output, progress)?;
+        out.flush()?;
+        Ok(size)
+    })
+}
+
+/// Describe an AIR2 file without restoring it.
+#[pyfunction]
+fn info<'py>(py: Python<'py>, src: Py<PyAny>) -> PyResult<Bound<'py, PyDict>> {
+    let info = py.detach(|| crate::info(&mut BufReader::with_capacity(BUFFER, Source(src))))?;
+    let dict = PyDict::new(py);
+    dict.set_item("original_size", info.original_size)?;
+    dict.set_item("packed_size", info.packed_size)?;
+    dict.set_item("groups", info.groups)?;
+    dict.set_item("lanes", info.lanes)?;
+    Ok(dict)
+}
+
+/// Whether a file that starts with these bytes (at least 1029) should become AIR2.
+#[pyfunction]
+fn is_supported(start: &[u8]) -> bool {
+    crate::is_supported(start)
+}
+
+#[pymodule]
+fn airone_core(m: &Bound<PyModule>) -> PyResult<()> {
+    // Panics on invalid data are caught and handled, so they should not be printed.
+    // This only affects panics of this module.
+    std::panic::set_hook(Box::new(|_| {}));
+    m.add("__version__", env!("CARGO_PKG_VERSION"))?;
+    m.add("CoreError", m.py().get_type::<CoreError>())?;
+    m.add("DamagedError", m.py().get_type::<DamagedError>())?;
+    m.add("TooLargeError", m.py().get_type::<TooLargeError>())?;
+    m.add_function(wrap_pyfunction!(pack, m)?)?;
+    m.add_function(wrap_pyfunction!(unpack, m)?)?;
+    m.add_function(wrap_pyfunction!(info, m)?)?;
+    m.add_function(wrap_pyfunction!(is_supported, m)?)
+}

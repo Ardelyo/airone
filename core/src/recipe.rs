@@ -1,0 +1,331 @@
+//! The list of operations that rebuilds the original bytes of a group.
+
+use crate::{
+    Result, damaged, limits,
+    varint::{get_byte, get_len, put},
+};
+
+pub const LANES: usize = 8;
+pub const JPEG_LANE: u8 = 6;
+pub const CORRECTION_LANE: u8 = 7;
+/// Coefficient memory of a JPEG is counted in these units.
+pub const MEMORY_UNIT: u64 = 1 << 16;
+
+const RAW: u8 = 1;
+const DEFLATE: u8 = 2;
+const PNG: u8 = 3;
+const JPEG: u8 = 4;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Op {
+    Raw {
+        lane: u8,
+        len: usize,
+    },
+    Deflate(Deflate),
+    Png {
+        zlib_header: [u8; 2],
+        chunks: Vec<usize>,
+        stream: Deflate,
+    },
+    Jpeg {
+        lepton_len: usize,
+        output_len: usize,
+        memory_units: usize,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Deflate {
+    pub adler: bool,
+    pub part: Part,
+    pub content_len: usize,
+    pub correction_len: usize,
+    /// Length of the DEFLATE data without Adler-32.
+    pub stream_len: usize,
+    pub content: Content,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    Lane(u8),
+    Nested(Vec<Op>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Part {
+    Whole = 0,
+    First = 1,
+    Middle = 2,
+    Last = 3,
+}
+
+impl Part {
+    /// This part needs the state that the previous group left.
+    pub fn continues(self) -> bool {
+        matches!(self, Part::Middle | Part::Last)
+    }
+}
+
+impl Op {
+    pub fn output_len(&self) -> usize {
+        match self {
+            Op::Raw { len, .. } => *len,
+            Op::Deflate(d) => d.stream_len + if d.adler { 4 } else { 0 },
+            Op::Png { chunks, .. } => chunks.iter().map(|len| len + 12).sum(),
+            Op::Jpeg { output_len, .. } => *output_len,
+        }
+    }
+
+    /// The part of a long stream that this operation holds.
+    pub fn long_part(&self) -> Option<Part> {
+        match self {
+            Op::Deflate(d) if d.part != Part::Whole => Some(d.part),
+            _ => None,
+        }
+    }
+}
+
+pub fn encode(ops: &[Op]) -> Vec<u8> {
+    let mut out = Vec::new();
+    ops.iter().for_each(|op| encode_op(&mut out, op));
+    out
+}
+
+fn encode_op(out: &mut Vec<u8>, op: &Op) {
+    match op {
+        Op::Raw { lane, len } => {
+            out.extend_from_slice(&[RAW, *lane]);
+            put(out, *len as u64);
+        }
+        Op::Deflate(d) => {
+            out.push(DEFLATE);
+            encode_deflate(out, d);
+        }
+        Op::Png {
+            zlib_header,
+            chunks,
+            stream,
+        } => {
+            out.push(PNG);
+            out.extend_from_slice(zlib_header);
+            put(out, chunks.len() as u64);
+            chunks.iter().for_each(|&len| put(out, len as u64));
+            encode_deflate(out, stream);
+        }
+        Op::Jpeg {
+            lepton_len,
+            output_len,
+            memory_units,
+        } => {
+            out.push(JPEG);
+            put(out, *lepton_len as u64);
+            put(out, *output_len as u64);
+            put(out, *memory_units as u64);
+        }
+    }
+}
+
+fn encode_deflate(out: &mut Vec<u8>, d: &Deflate) {
+    let nested = matches!(d.content, Content::Nested(_));
+    out.push(u8::from(d.adler) | u8::from(nested) << 1 | (d.part as u8) << 2);
+    put(out, d.content_len as u64);
+    put(out, d.correction_len as u64);
+    put(out, d.stream_len as u64);
+    match &d.content {
+        Content::Lane(lane) => out.push(*lane),
+        Content::Nested(ops) => {
+            put(out, ops.len() as u64);
+            ops.iter().for_each(|op| encode_op(out, op));
+        }
+    }
+}
+
+/// What a group uses, checked against the limits.
+#[derive(Debug, Default)]
+struct Usage {
+    lanes: [usize; LANES],
+    built: usize,
+    streams: usize,
+}
+
+impl Usage {
+    /// Numbers read from a file are at most `limits::BUILT` each, so nothing overflows
+    /// as long as the sums are checked after every step.
+    fn take(&mut self, lane: u8, len: usize) -> Result<()> {
+        self.lanes[usize::from(lane)] += len;
+        if self.lanes[usize::from(lane)] > limits::CONTENT {
+            return damaged("a recipe uses too much content");
+        }
+        Ok(())
+    }
+
+    fn build(&mut self, len: usize) -> Result<()> {
+        self.built += len;
+        if self.built > limits::BUILT {
+            return damaged("a recipe builds too much data");
+        }
+        Ok(())
+    }
+
+    fn stream(&mut self) -> Result<()> {
+        self.streams += 1;
+        if self.streams > limits::STREAMS {
+            return damaged("a recipe has too many streams");
+        }
+        Ok(())
+    }
+}
+
+/// Reads the recipe of a group whose lanes have these lengths, and checks all of
+/// it before anything is built. The result is not empty, because a block never is.
+pub fn parse(mut data: &[u8], lane_lens: [usize; LANES]) -> Result<Vec<Op>> {
+    let mut usage = Usage::default();
+    let mut ops = Vec::new();
+    while !data.is_empty() {
+        let op = parse_op(&mut data, &mut usage, 1)?;
+        usage.build(op.output_len())?;
+        ops.push(op);
+    }
+    if usage.lanes != lane_lens {
+        return damaged("a recipe does not match its content");
+    }
+    if ops.len() > 1 && ops.iter().any(|op| op.long_part().is_some()) {
+        return damaged("a long stream shares its group");
+    }
+    Ok(ops)
+}
+
+fn parse_op(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<Op> {
+    if depth > limits::DEPTH {
+        return damaged("a recipe is nested too deeply");
+    }
+    let code = get_byte(data)?;
+    if code != RAW {
+        usage.stream()?;
+    }
+    match code {
+        RAW => {
+            let lane = get_content_lane(data)?;
+            let len = get_len(data)?;
+            if len == 0 {
+                return damaged("an empty copy");
+            }
+            usage.take(lane, len)?;
+            Ok(Op::Raw { lane, len })
+        }
+        DEFLATE => Ok(Op::Deflate(parse_deflate(data, usage, depth)?)),
+        PNG => {
+            let zlib_header = [get_byte(data)?, get_byte(data)?];
+            let count = get_len(data)?;
+            if count == 0 || count > data.len() {
+                return damaged("invalid number of PNG chunks");
+            }
+            let mut chunks = Vec::with_capacity(count);
+            let mut total = 0;
+            for _ in 0..count {
+                let len = get_len(data)?;
+                total += len;
+                if total > limits::BUILT {
+                    return damaged("PNG chunks are too long");
+                }
+                chunks.push(len);
+            }
+            let stream = parse_deflate(data, usage, depth)?;
+            if !stream.adler
+                || stream.part != Part::Whole
+                || matches!(stream.content, Content::Nested(_))
+                || total != stream.stream_len + 6
+            {
+                return damaged("invalid PNG recipe");
+            }
+            Ok(Op::Png {
+                zlib_header,
+                chunks,
+                stream,
+            })
+        }
+        JPEG => {
+            let lepton_len = get_len(data)?;
+            let output_len = get_len(data)?;
+            let memory_units = get_len(data)?;
+            if output_len == 0
+                || memory_units == 0
+                || memory_units as u64 * MEMORY_UNIT > limits::JPEG_MEMORY
+            {
+                return damaged("invalid JPEG recipe");
+            }
+            usage.take(JPEG_LANE, lepton_len)?;
+            Ok(Op::Jpeg {
+                lepton_len,
+                output_len,
+                memory_units,
+            })
+        }
+        _ => damaged("unknown operation"),
+    }
+}
+
+fn parse_deflate(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<Deflate> {
+    let flags = get_byte(data)?;
+    let adler = flags & 1 != 0;
+    let nested = flags & 2 != 0;
+    let part = match flags >> 2 {
+        0 => Part::Whole,
+        1 => Part::First,
+        2 => Part::Middle,
+        3 => Part::Last,
+        _ => return damaged("unknown stream flags"),
+    };
+    let content_len = get_len(data)?;
+    let correction_len = get_len(data)?;
+    let stream_len = get_len(data)?;
+    if stream_len == 0
+        || (adler && matches!(part, Part::First | Part::Middle))
+        || (part != Part::Whole && (nested || depth > 1))
+    {
+        return damaged("invalid stream recipe");
+    }
+    usage.take(CORRECTION_LANE, correction_len)?;
+
+    let content = if nested {
+        usage.build(content_len)?;
+        let count = get_len(data)?;
+        if count == 0 || count > data.len() {
+            return damaged("invalid number of nested operations");
+        }
+        let mut ops = Vec::new();
+        let mut total = 0;
+        for _ in 0..count {
+            let op = parse_op(data, usage, depth + 1)?;
+            total += op.output_len();
+            if total > content_len {
+                break;
+            }
+            ops.push(op);
+        }
+        if total != content_len {
+            return damaged("nested operations do not match their stream");
+        }
+        Content::Nested(ops)
+    } else {
+        let lane = get_content_lane(data)?;
+        usage.take(lane, content_len)?;
+        Content::Lane(lane)
+    };
+    Ok(Deflate {
+        adler,
+        part,
+        content_len,
+        correction_len,
+        stream_len,
+        content,
+    })
+}
+
+fn get_content_lane(data: &mut &[u8]) -> Result<u8> {
+    match get_byte(data)? {
+        lane if lane < JPEG_LANE => Ok(lane),
+        _ => damaged("unknown lane"),
+    }
+}

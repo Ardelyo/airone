@@ -1,0 +1,390 @@
+//! Decides which bytes go into the next group.
+//!
+//! Every candidate is decoded once here, one after the other. That is fast compared
+//! to unwrapping, proves that the candidate is real, and gives exact sizes, so that a
+//! group stays within its limits before the expensive work starts.
+
+use std::ops::Range;
+
+use flate2::{Decompress, FlushDecompress, Status};
+
+use crate::{
+    limits,
+    scan::{self, Candidate, Kind},
+};
+
+/// Longest content and longest source of one stream. Longer ones are split.
+pub const STREAM: usize = 24 << 20;
+/// Below the format's limits, because corrections are not known yet.
+const CONTENT: usize = limits::CONTENT - (4 << 20);
+const BUILT: usize = limits::BUILT - (4 << 20);
+const RECIPE: usize = limits::BLOCK - (1 << 18);
+/// Decoded bytes that led to nothing. Stops files made to waste time.
+const WASTE: usize = 128 << 20;
+/// Shorter streams cost more than they save.
+const SHORTEST: usize = 32;
+/// Upper bound for a RAW operation and the numbers of a stream operation.
+const RECIPE_PER_STREAM: usize = 40;
+
+/// Source data is buffered so far ahead that a stream of maximum length fits.
+pub const BUFFER: usize = 2 * STREAM;
+
+/// Something that will be stored in another form. `range` is its place in the parent.
+pub struct Node {
+    pub range: Range<usize>,
+    pub kind: NodeKind,
+}
+
+pub enum NodeKind {
+    Deflate {
+        adler: bool,
+        png: Option<Png>,
+        lane: u8,
+        content: Vec<u8>,
+        children: Vec<Node>,
+    },
+    Jpeg {
+        memory_units: usize,
+    },
+}
+
+pub struct Png {
+    pub zlib_header: [u8; 2],
+    pub chunks: Vec<Range<usize>>,
+}
+
+pub struct Plan {
+    /// Streams in the first `len` bytes. Everything between them is copied.
+    pub nodes: Vec<Node>,
+    pub len: usize,
+    /// A stream too long for one group starts right after them.
+    pub long_stream: Option<LongStream>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct LongStream {
+    pub zlib: bool,
+    pub xml: bool,
+}
+
+struct Budget {
+    content: usize,
+    built: usize,
+    recipe: usize,
+    streams: usize,
+    waste: usize,
+}
+
+impl Budget {
+    /// Takes the costs of one more stream, or nothing if they do not fit.
+    fn take(&mut self, content: usize, built: usize, chunks: usize) -> bool {
+        let recipe = RECIPE_PER_STREAM + 4 * chunks;
+        let fits = content <= self.content
+            && built <= self.built
+            && recipe <= self.recipe
+            && self.streams > 0;
+        if fits {
+            self.content -= content;
+            self.built -= built;
+            self.recipe -= recipe;
+            self.streams -= 1;
+        }
+        fits
+    }
+}
+
+/// Plans the group at the start of `source`, which is not empty and holds at least
+/// `BUFFER` bytes unless the file ends there. Without `long_streams`, streams that are
+/// too long for a group are not looked at.
+pub fn plan(source: &[u8], pdf: bool, long_streams: bool) -> Plan {
+    let mut budget = Budget {
+        content: CONTENT,
+        built: BUILT,
+        recipe: RECIPE,
+        streams: limits::STREAMS,
+        waste: WASTE,
+    };
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut done = 0;
+    let mut from = 0;
+
+    let finish = |nodes, len| Plan {
+        nodes,
+        len,
+        long_stream: None,
+    };
+
+    while budget.waste > 0 {
+        // Look only as far as this group can reach
+        let reach = (done + budget.content.min(budget.built)).min(source.len());
+        let Some(candidate) = scan::next(source, from, pdf).filter(|c| c.header < reach) else {
+            break;
+        };
+        let header = candidate.header;
+        let decoded = decode(source, &candidate, STREAM, &mut budget.waste);
+        match decoded {
+            Decoded::Node(node) => {
+                let gap = node.range.start - done;
+                let len = node.range.len();
+                let NodeCost { content, chunks } = node.cost();
+                if !budget.take(gap + content.max(len), gap + len, chunks) {
+                    // Too much for the rest of this group, but not for an empty one
+                    if header > 0 {
+                        return finish(nodes, header);
+                    }
+                    from = header + 1;
+                    continue;
+                }
+                done = node.range.end;
+                from = done;
+                nodes.push(with_children(node, 2, &mut budget));
+            }
+            Decoded::TooLong if long_streams => {
+                let Kind::Deflate { start, zlib, xml } = candidate.kind else {
+                    // Closer to the start of the buffer, all of the image is visible
+                    return finish(nodes, header);
+                };
+                if start > reach {
+                    return finish(nodes, header);
+                }
+                return Plan {
+                    nodes,
+                    len: start,
+                    long_stream: Some(LongStream { zlib, xml }),
+                };
+            }
+            Decoded::TooLong => from = header + 1,
+            Decoded::Skip(to) => from = to,
+        }
+    }
+
+    let len = (done + budget.content.min(budget.built)).min(source.len());
+    finish(nodes, len)
+}
+
+/// Looks for streams inside the content of `node`.
+fn with_children(mut node: Node, depth: usize, budget: &mut Budget) -> Node {
+    if depth > limits::DEPTH {
+        return node;
+    }
+    if let NodeKind::Deflate {
+        png: None,
+        content,
+        children,
+        ..
+    } = &mut node.kind
+    {
+        *children = nested(content, depth, budget);
+    }
+    node
+}
+
+fn nested(source: &[u8], depth: usize, budget: &mut Budget) -> Vec<Node> {
+    let pdf = scan::is_pdf(source);
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut from = 0;
+    while budget.waste > 0 {
+        let Some(candidate) = scan::next(source, from, pdf) else {
+            break;
+        };
+        let limit = STREAM.min(budget.content);
+        from = match decode(source, &candidate, limit, &mut budget.waste) {
+            Decoded::Node(node) => {
+                let end = node.range.end;
+                // The source of the first child makes the parent a nested stream
+                let parent = if nodes.is_empty() { source.len() } else { 0 };
+                let NodeCost { content, chunks } = node.cost();
+                if budget.take(content, parent, chunks) {
+                    nodes.push(with_children(node, depth + 1, budget));
+                } else {
+                    budget.waste = budget.waste.saturating_sub(content);
+                }
+                end
+            }
+            Decoded::TooLong => candidate.header + 1,
+            Decoded::Skip(to) => to,
+        };
+    }
+    nodes
+}
+
+struct NodeCost {
+    content: usize,
+    chunks: usize,
+}
+
+impl Node {
+    fn cost(&self) -> NodeCost {
+        match &self.kind {
+            NodeKind::Deflate { content, png, .. } => NodeCost {
+                content: content.len(),
+                chunks: png.as_ref().map_or(0, |p| p.chunks.len()),
+            },
+            NodeKind::Jpeg { .. } => NodeCost {
+                content: self.range.len(),
+                chunks: 0,
+            },
+        }
+    }
+}
+
+enum Decoded {
+    Node(Node),
+    /// Longer than the limit, or it goes on after the end of the data.
+    TooLong,
+    /// Not usable. Go on searching at this position.
+    Skip(usize),
+}
+
+fn decode(source: &[u8], candidate: &Candidate, limit: usize, waste: &mut usize) -> Decoded {
+    let retry = Decoded::Skip(candidate.header + 1);
+    match &candidate.kind {
+        // Too large for a group, or the file ends before the image does
+        Kind::Unfinished if source.len() - candidate.header > limit || source.len() < BUFFER => {
+            retry
+        }
+        Kind::Unfinished => Decoded::TooLong,
+        Kind::Jpeg {
+            range,
+            memory_units,
+        } => {
+            if range.len() > limit
+                || *memory_units * crate::recipe::MEMORY_UNIT > limits::JPEG_MEMORY
+            {
+                return Decoded::Skip(range.end);
+            }
+            Decoded::Node(Node {
+                range: range.clone(),
+                kind: NodeKind::Jpeg {
+                    memory_units: *memory_units as usize,
+                },
+            })
+        }
+        Kind::Deflate { start, zlib, xml } => match inflate(&source[*start..], limit, waste) {
+            Inflated::Invalid => retry,
+            Inflated::TooLong => Decoded::TooLong,
+            Inflated::Done { used, .. } if used < SHORTEST => Decoded::Skip(start + used),
+            Inflated::Done { used, content } => {
+                let end = start + used;
+                let adler = *zlib && has_adler(&source[end..], &content);
+                Decoded::Node(Node {
+                    range: *start..end + if adler { 4 } else { 0 },
+                    kind: NodeKind::Deflate {
+                        adler,
+                        png: None,
+                        lane: classify(&content, *xml, *zlib),
+                        content,
+                        children: Vec::new(),
+                    },
+                })
+            }
+        },
+        Kind::Png(chunks) => {
+            let (first, last) = (&chunks[0], &chunks[chunks.len() - 1]);
+            let range = first.start - 8..last.end + 4;
+            if range.len() > limit {
+                return Decoded::Skip(range.end);
+            }
+            let data = png_data(source, chunks);
+            if data.len() < 2 {
+                return Decoded::Skip(range.end);
+            }
+            match inflate(&data[2..], limit, waste) {
+                Inflated::Done { used, content }
+                    if used + 6 == data.len() && has_adler(&data[used + 2..], &content) =>
+                {
+                    Decoded::Node(Node {
+                        range,
+                        kind: NodeKind::Deflate {
+                            adler: true,
+                            png: Some(Png {
+                                zlib_header: [data[0], data[1]],
+                                chunks: chunks.clone(),
+                            }),
+                            lane: PIXELS,
+                            content,
+                            children: Vec::new(),
+                        },
+                    })
+                }
+                _ => Decoded::Skip(range.end),
+            }
+        }
+    }
+}
+
+/// The zlib data that a PNG spreads over its IDAT chunks.
+pub fn png_data(source: &[u8], chunks: &[Range<usize>]) -> Vec<u8> {
+    chunks
+        .iter()
+        .flat_map(|chunk| &source[chunk.clone()])
+        .copied()
+        .collect()
+}
+
+fn has_adler(data: &[u8], content: &[u8]) -> bool {
+    data.starts_with(&adler2::adler32_slice(content).to_be_bytes())
+}
+
+enum Inflated {
+    Done { used: usize, content: Vec<u8> },
+    TooLong,
+    Invalid,
+}
+
+fn inflate(data: &[u8], limit: usize, waste: &mut usize) -> Inflated {
+    let mut decoder = Decompress::new(false);
+    let mut content = Vec::new();
+    let result = loop {
+        content.reserve(content.len().clamp(1 << 12, 1 << 22));
+        let used = decoder.total_in() as usize;
+        let before = content.len();
+        match decoder.decompress_vec(&data[used..], &mut content, FlushDecompress::None) {
+            Ok(Status::StreamEnd) if content.len() <= limit => {
+                let used = decoder.total_in() as usize;
+                if used <= limit {
+                    return Inflated::Done { used, content };
+                }
+                break Inflated::TooLong;
+            }
+            Ok(_) if content.len() > limit => break Inflated::TooLong,
+            Ok(_) if decoder.total_in() as usize == used && content.len() == before => {
+                break Inflated::TooLong; // needs more data than there is
+            }
+            Ok(_) => {}
+            Err(_) => break Inflated::Invalid,
+        }
+    };
+    *waste = waste.saturating_sub(content.len());
+    result
+}
+
+const TEXT: u8 = 1;
+const XML: u8 = 2;
+const FONTS: u8 = 3;
+const PIXELS: u8 = 4;
+const BINARY: u8 = 5;
+
+/// The lane for the content of a stream. Only affects size.
+pub fn classify(content: &[u8], xml: bool, pdf: bool) -> u8 {
+    if xml || content.starts_with(b"<?xml") {
+        return XML;
+    }
+    let start = &content[..content.len().min(4096)];
+    let printable = start
+        .iter()
+        .filter(|&&b| matches!(b, b'\t' | b'\n' | b'\r' | b' '..=b'~'))
+        .count();
+    let font = [&b"\0\x01\0\0"[..], b"true", b"OTTO", b"%!", b"\x01\0\x04"]
+        .iter()
+        .any(|magic| start.starts_with(magic));
+    if font {
+        FONTS
+    } else if printable * 100 >= start.len() * 92 {
+        TEXT
+    } else if pdf {
+        PIXELS
+    } else {
+        BINARY
+    }
+}

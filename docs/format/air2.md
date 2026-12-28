@@ -62,8 +62,8 @@ with a window of at most 4 MiB. The footer always uses codec 0.
 | 6 | JPEG images in Lepton form |
 | 7 | DEFLATE corrections |
 
-A lane is the concatenation of its blocks in the group. Within a group, lane
-numbers never decrease. The choice between lanes 0–5 only affects size.
+A lane is the concatenation of its blocks in the group. All of them except the last
+have the full length of 4 MiB. Within a group, lane numbers never decrease. The choice between lanes 0–5 only affects size.
 
 ### Footer and trailer
 

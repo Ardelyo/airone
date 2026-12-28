@@ -35,3 +35,4 @@ TEST_*.air
 
 # Rust
 core/target/
+!core/tests/golden/*

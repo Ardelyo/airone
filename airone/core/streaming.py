@@ -41,7 +41,7 @@ from typing import BinaryIO, Callable, Iterator, Optional
 from airone.compressors.base import CompressionResult
 from airone.compressors.traditional.zstd import ZstdCompressor
 from airone.core.atomic import atomic_write
-from airone.core.verification import get_hash, verify_lossless
+from airone.core.verification import check_size, get_hash, verify_lossless
 from airone.exceptions import CompressionError, DecompressionError
 
 
@@ -121,6 +121,8 @@ class StreamingCompressor:
         compressor.decompress_file("huge.air", "huge_restored.raw")
     """
 
+    MAGIC = b"AIRSTREAM1"
+
     def __init__(
         self,
         window_size: int = 16 * 1024 * 1024,  # 16 MB
@@ -188,12 +190,14 @@ class StreamingCompressor:
         input_path:  str,
         output_path: str,
         progress_cb: Optional[ProgressCallback] = None,
+        max_output:  Optional[int] = None,
     ) -> int:
         """
         Decompress streamed .air file → original.
-        Returns bytes written.
+        Returns bytes written. Fails if the original is larger than *max_output*.
         """
         manifest, stream_data = self._unpackage(input_path)
+        check_size(manifest.total_original_size, max_output)
         bytes_written = 0
 
         with atomic_write(output_path) as out:
@@ -304,7 +308,7 @@ class StreamingCompressor:
         manifest_len   = len(manifest_bytes).to_bytes(8, "big")
 
         with atomic_write(output_path) as out:
-            out.write(b"AIRSTREAM1")       # Magic
+            out.write(self.MAGIC)
             out.write(manifest_len)         # 8-byte manifest length
             out.write(manifest_bytes)       # JSON manifest
             out.write(stream_data)          # Compressed windows
@@ -315,7 +319,7 @@ class StreamingCompressor:
         """Parse a streamed .air file into manifest + stream bytes."""
         with open(input_path, "rb") as f:
             magic = f.read(10)
-            if magic != b"AIRSTREAM1":
+            if magic != self.MAGIC:
                 raise DecompressionError(
                     f"Not a streaming .air file: {input_path}"
                 )

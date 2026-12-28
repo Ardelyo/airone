@@ -13,8 +13,9 @@ SOURCES = sorted(PACKAGE.rglob("*.py"))
 
 # import name -> name on PyPI, where the two differ
 DISTRIBUTION = {"PIL": "pillow"}
-# only needed for the optional neural codecs, imported lazily
-OPTIONAL = {"torch", "torchvision", "onnx", "onnxruntime"}
+# The neural codecs' libraries are imported lazily. The core is built from core/ and
+# must not be declared, because the project does not own its name on PyPI.
+OPTIONAL = {"torch", "torchvision", "onnx", "onnxruntime", "airone_core"}
 
 
 def _declared_dependencies() -> set:

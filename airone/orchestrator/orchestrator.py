@@ -7,6 +7,8 @@ Drives the full compression pipeline end-to-end:
 from __future__ import annotations
 
 import os
+import shutil
+import tempfile
 import warnings
 from dataclasses import dataclass
 from typing import Optional
@@ -19,12 +21,15 @@ from airone.compressors.procedural.gradient import GradientCompressor
 from airone.compressors.traditional.zstd import ZstdCompressor
 from airone.compressors.semantic.pdf import PDFSemanticCompressor
 from airone.compressors.semantic.json_semantic import SemanticJSONCompressor
+from airone.core import air2
 from airone.core.atomic import atomic_write
 from airone.core.file_format import AirFileFormat
-from airone.core.verification import get_hash, verify_lossless
+from airone.core.streaming import StreamingCompressor
+from airone.core.verification import check_size, get_hash, verify_lossless
 from airone.exceptions import (
     AirOneError,
     CompressionError,
+    CoreMissingWarning,
     DecompressionError,
     IntegrityWarning,
     VerificationError,
@@ -40,6 +45,11 @@ class AirOneConfig:
     always_verify:             bool  = True
     memory_budget_mb:          int   = 512
     max_threads:              int   = 4
+    # AIR2 files (PDF, ZIP, Office, GZIP, JPEG): "standard", or "small", which
+    # takes much longer to compress
+    mode:                      str   = "standard"
+    # Refuse to restore files that are larger than this many bytes
+    max_output:                Optional[int] = None
 
 
 def _build_default_registry() -> StrategyRegistry:
@@ -139,6 +149,8 @@ class CompressionOrchestrator:
         registry: Optional[StrategyRegistry] = None,
         config:   Optional[AirOneConfig] = None,
     ) -> None:
+        # Whoever passes a registry wants exactly those strategies
+        self._use_air2   = registry is None
         self._registry   = registry or _build_default_registry()
         self._config     = config or AirOneConfig()
         self._analyser   = AnalysisEngine()
@@ -148,11 +160,28 @@ class CompressionOrchestrator:
     # Public API
     # ------------------------------------------------------------------
 
-    def compress_file(self, input_path: str, output_path: str) -> CompressionResult:
+    def compress_file(
+        self,
+        input_path: str,
+        output_path: str,
+        progress: Optional[air2.Progress] = None,
+    ) -> CompressionResult:
         """
         Compress *input_path* → *output_path* (.air).
         Returns the winning :class:`CompressionResult`.
+
+        PDF, ZIP, Office, GZIP and JPEG files become AIR2 files. For these,
+        *progress* is called with the number of bytes that are done and their total.
         """
+        if self._use_air2 and air2.supports(input_path):
+            if air2.is_available():
+                return air2.compress_file(input_path, output_path, self._config.mode, progress)
+            warnings.warn(
+                f"{input_path} could become smaller. {air2.CORE_MISSING}",
+                CoreMissingWarning,
+                stacklevel=3,
+            )
+
         # 1. Analyse
         analysis = self._analyser.analyse(input_path)
 
@@ -216,12 +245,39 @@ class CompressionOrchestrator:
 
         return best_result
 
-    def decompress_file(self, input_path: str, output_path: str) -> int:
+    def decompress_file(
+        self,
+        input_path: str,
+        output_path: str,
+        progress: Optional[air2.Progress] = None,
+    ) -> int:
         """
         Decompress *input_path* (.air) → *output_path*.
         Returns the number of bytes written.
+
+        The content decides how the file is read. *progress* is only used for AIR2 files.
         """
+        with open(input_path, "rb") as src:
+            if not src.seekable():
+                # A pipe can be read only once, but its type has to be known first
+                with tempfile.TemporaryDirectory(prefix="airone-") as folder:
+                    copy = os.path.join(folder, "input.air")
+                    with open(copy, "wb") as fh:
+                        shutil.copyfileobj(src, fh)
+                    return self.decompress_file(copy, output_path, progress)
+            magic = src.read(10)
+            src.seek(0)
+            if magic.startswith(air2.MAGIC):
+                return air2.decompress(src, output_path, self._config.max_output, progress)
+        if magic == StreamingCompressor.MAGIC:
+            return StreamingCompressor().decompress_file(
+                input_path, output_path, max_output=self._config.max_output
+            )
+        return self._decompress_air1(input_path, output_path)
+
+    def _decompress_air1(self, input_path: str, output_path: str) -> int:
         container = AirFileFormat.read(input_path)
+        check_size(container["original_size"], self._config.max_output)
         metadata = container["metadata"]
         strategy_name = _strategy_of(metadata)
 
@@ -243,7 +299,7 @@ class CompressionOrchestrator:
                     f"{output_path} already exists and differs from the restored file. "
                     f"{doubt} Choose another output path to keep both."
                 )
-            warnings.warn(f"{input_path}: {doubt}", IntegrityWarning, stacklevel=3)
+            warnings.warn(f"{input_path}: {doubt}", IntegrityWarning, stacklevel=4)
 
         with atomic_write(output_path) as fh:
             fh.write(raw_data)

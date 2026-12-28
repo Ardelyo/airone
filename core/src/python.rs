@@ -164,6 +164,12 @@ fn is_supported(start: &[u8]) -> bool {
     crate::is_supported(start)
 }
 
+/// The original size that the header of an AIR2 file (32 bytes) announces.
+#[pyfunction]
+fn original_size(mut header: &[u8]) -> PyResult<u64> {
+    Ok(crate::container::Header::read(&mut header)?.original_size)
+}
+
 #[pymodule]
 fn airone_core(m: &Bound<PyModule>) -> PyResult<()> {
     // Panics on invalid data are caught and handled, so they should not be printed.
@@ -176,5 +182,6 @@ fn airone_core(m: &Bound<PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(pack, m)?)?;
     m.add_function(wrap_pyfunction!(unpack, m)?)?;
     m.add_function(wrap_pyfunction!(info, m)?)?;
+    m.add_function(wrap_pyfunction!(original_size, m)?)?;
     m.add_function(wrap_pyfunction!(is_supported, m)?)
 }

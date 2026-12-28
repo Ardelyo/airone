@@ -1,25 +1,25 @@
-"""Collect integrity warnings so that the CLI and GUI can show them."""
+"""Collect AirOne's warnings so that the CLI and GUI can show them."""
 
 from __future__ import annotations
 
 import warnings
 from typing import Any, Callable
 
-from airone.exceptions import IntegrityWarning
+from airone.exceptions import AirOneWarning
 
 
 def call_with_notices(fn: Callable[..., Any], *args: Any) -> tuple[Any, list[str]]:
     """
     Call ``fn(*args)`` and return its result with the text of every
-    IntegrityWarning it raised. Other warnings are passed on unchanged.
+    AirOneWarning it raised. Other warnings are passed on unchanged.
     """
     with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always", IntegrityWarning)
+        warnings.simplefilter("always", AirOneWarning)
         result = fn(*args)
 
     notices = []
     for warning in caught:
-        if issubclass(warning.category, IntegrityWarning):
+        if issubclass(warning.category, AirOneWarning):
             notices.append(str(warning.message))
         else:
             warnings.warn_explicit(

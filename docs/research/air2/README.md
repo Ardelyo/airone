@@ -38,7 +38,9 @@ AirOne v1 kena masalah yang sama. Pada semua 190 file uji, strategi yang menang 
 - `PDFSemanticCompressor.decompress()` mengembalikan paket msgpack, bukan PDF. Verifikasi lossless menolaknya, lalu orchestrator diam-diam beralih ke zstd (`airone/compressors/semantic/pdf.py`, `airone/orchestrator/orchestrator.py`).
 - `OfficeSemanticCompressor` tidak didaftarkan di `_build_default_registry()`. Kalaupun didaftarkan, ia menulis ulang ZIP dengan encoder lain, sehingga hasilnya tidak identik.
 
-Verifikasinya bekerja benar, jadi tidak ada data rusak. Hanya saja manfaat semantiknya belum sampai ke pengguna.
+Verifikasi itu mencegah PDF rusak, tetapi manfaat semantiknya belum sampai ke pengguna.
+
+**Koreksi, ditemukan setelah laporan pertama:** jalur gradient PNG di v1 bisa menghilangkan file. `results/corpus/gradient_4096.png` dikompres menjadi 687 byte lalu gagal dibuka, karena nama strateginya tidak tercatat. Dengan strategi yang benar pun hasilnya tidak identik: `verify_lossless` menerima selisih piksel sampai 2 tingkat.
 
 ## Ide inti: bongkar, simpan resep, bangun lagi
 
@@ -201,5 +203,6 @@ Tidak ada kompresor lossless yang mengecilkan **semua** file. Jumlah kemungkinan
 
 ## Temuan sampingan di repo
 
+- Paket tidak bisa dipasang dengan `pip install .`: `build-backend` di `pyproject.toml` menunjuk modul yang tidak ada.
 - `psutil` diimpor orchestrator tetapi tidak dideklarasikan di `requirements/`, `pyproject.toml`, maupun `setup.py`. Pada instalasi bersih, `compress` selalu gagal dengan "All strategies failed".
 - Setelah `psutil` dipasang, 144 tes lulus dan 4 gagal di `tests/test_lsh_similarity.py`. Penyebabnya `OverflowError` di `airone/collection/lsh.py:81` dengan NumPy 2.5. README utama menyebut semua tes lulus.

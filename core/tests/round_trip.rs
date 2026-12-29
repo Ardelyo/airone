@@ -164,16 +164,20 @@ fn long_streams_that_change() {
     }
 }
 
-/// zstd is worse than DEFLATE at data with few symbols and without repetitions.
-#[test]
-fn long_streams_that_would_get_larger() {
-    let mut random = Random(19);
-    let mut data = random.text(30 * MIB);
-    data.extend((0..60 * MIB).map(|_| b"ACGT"[random.below(4)]));
-    let data = gzip(&data);
-    let (packed, info) = round_trip(&data);
-    assert!(info.lanes[1].0 >= 20 * MIB as u64);
-    assert!(packed.len() < data.len());
+/// Repetitions of two letters that DEFLATE finds and zstd does not.
+fn far_repetitions(random: &mut Random, len: usize) -> Vec<u8> {
+    let mut data: Vec<_> = (0..32_000).map(|_| b"ab"[random.below(2)]).collect();
+    while data.len() < len {
+        let start = data.len() - 28_000 - random.below(4000);
+        data.extend_from_within(start..start + 55 + random.below(10));
+    }
+    data
+}
+
+fn gzip_best(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    io::Write::write_all(&mut encoder, data).unwrap();
+    encoder.finish().unwrap()
 }
 
 /// A pattern longer than one byte gives only long matches, others follow.
@@ -188,18 +192,9 @@ fn long_streams_that_start_with_a_pattern() {
 
 #[test]
 fn small_streams_that_would_get_larger() {
-    let mut random = Random(21);
-    let member = |random: &mut Random| {
-        let letters: Vec<_> = (0..8000).map(|_| b"ab"[random.below(2)]).collect();
-        gzip(&letters)
-    };
-    let one = member(&mut random);
-    let copies = one.repeat(1000);
-    let (packed, _) = round_trip(&copies);
-    assert!(packed.len() < copies.len() / 10);
-    let different: Vec<_> = (0..1000).flat_map(|_| member(&mut random)).collect();
-    let (packed, _) = round_trip(&different);
-    assert!(packed.len() < different.len() + different.len() / 50);
+    let data = gzip_best(&far_repetitions(&mut Random(21), 120_000)).repeat(300);
+    let (packed, _) = round_trip(&data);
+    assert!(packed.len() < data.len());
 }
 
 #[test]

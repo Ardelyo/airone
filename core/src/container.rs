@@ -108,12 +108,9 @@ impl Block {
         if self.codec == Codec::Stored {
             return Ok(self.data.clone());
         }
-        let mut decompressor = zstd::bulk::Decompressor::new()?;
-        decompressor.set_parameter(zstd::zstd_safe::DParameter::WindowLogMax(
-            limits::BLOCK.ilog2(),
-        ))?;
-        match decompressor.decompress(&self.data, self.original_len as usize) {
-            Ok(data) if data.len() == self.original_len as usize => Ok(data),
+        let len = self.original_len as usize;
+        match zstd::bulk::decompress(&self.data, len) {
+            Ok(data) if data.len() == len && is_plain_frame(&self.data, len) => Ok(data),
             _ => damaged("a block cannot be decompressed"),
         }
     }
@@ -178,6 +175,22 @@ impl Block {
             data,
         })
     }
+}
+
+/// Whether `data` is exactly one zstd frame for `len` bytes, with a window that every
+/// decoder accepts. The library also takes several frames and frames to skip.
+fn is_plain_frame(data: &[u8], len: usize) -> bool {
+    let &[0x28, 0xb5, 0x2f, 0xfd, descriptor, next, ..] = data else {
+        return false;
+    };
+    let single_segment = descriptor & 0x20 != 0;
+    let window = if single_segment {
+        len
+    } else {
+        let base = 1usize << (10 + (next >> 3));
+        base + base / 8 * usize::from(next & 7)
+    };
+    window <= limits::BLOCK && zstd::zstd_safe::find_frame_compressed_size(data) == Ok(data.len())
 }
 
 /// Where a group is, for programs that jump to a position.

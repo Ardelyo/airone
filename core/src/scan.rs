@@ -5,9 +5,8 @@ use std::ops::Range;
 
 use crate::recipe::MEMORY_UNIT;
 
-/// Real files stay far below these. They keep files that are made to waste time from
-/// being searched over and over again.
-const LONGEST_NAME: usize = 1 << 16;
+/// Real files stay far below these.
+const LONGEST_NAME: usize = 1 << 12;
 const MOST_CHUNKS: usize = 10_000;
 
 /// The first bytes of a file decide whether AIR2 handles it.
@@ -47,22 +46,36 @@ pub enum Kind {
 }
 
 /// Returns the next candidate in `data` that starts at or after `from`.
-pub fn next(data: &[u8], from: usize, pdf: bool) -> Option<Candidate> {
-    (from..data.len()).find_map(|header| {
+///
+/// Bytes that are read without finding a usable image or name are taken from `waste`,
+/// because the search goes on right behind the header and may read them again. When
+/// nothing is left of it, the search ends.
+pub fn next(data: &[u8], from: usize, pdf: bool, waste: &mut usize) -> Option<Candidate> {
+    for header in from..data.len() {
         let d = &data[header..];
+        let mut read = 0;
         let kind = match d[0] {
             b'P' => zip_member(d),
-            0x1f => gzip_member(d),
+            0x1f => gzip_member(d, &mut read),
             b's' if pdf => pdf_stream(d),
-            0xff => jpeg(d),
-            0x89 => png(d),
+            0xff => jpeg(d, &mut read),
+            0x89 => png(d, &mut read),
             _ => None,
-        }?;
-        Some(Candidate {
-            header,
-            kind: kind.shifted(header),
-        })
-    })
+        };
+        if matches!(kind, None | Some(Kind::Unfinished)) {
+            *waste = waste.saturating_sub(read);
+        }
+        if let Some(kind) = kind {
+            return Some(Candidate {
+                header,
+                kind: kind.shifted(header),
+            });
+        }
+        if *waste == 0 {
+            break;
+        }
+    }
+    None
 }
 
 impl Kind {
@@ -111,7 +124,7 @@ fn zip_member(d: &[u8]) -> Option<Kind> {
     })
 }
 
-fn gzip_member(d: &[u8]) -> Option<Kind> {
+fn gzip_member(d: &[u8], read: &mut usize) -> Option<Kind> {
     if !d.starts_with(b"\x1f\x8b\x08") || d.len() < 10 || d[3] & 0xe0 != 0 {
         return None;
     }
@@ -122,8 +135,10 @@ fn gzip_member(d: &[u8]) -> Option<Kind> {
     }
     for flag in [8, 16] {
         if flags & flag != 0 {
-            let name = d.get(start..)?.iter().take(LONGEST_NAME);
-            start += name.copied().position(|b| b == 0)? + 1;
+            let rest = d.get(start..)?;
+            let name = &rest[..rest.len().min(LONGEST_NAME)];
+            *read += name.len();
+            start += name.iter().position(|&b| b == 0)? + 1;
         }
     }
     if flags & 2 != 0 {
@@ -152,13 +167,14 @@ fn pdf_stream(d: &[u8]) -> Option<Kind> {
     })
 }
 
-fn png(d: &[u8]) -> Option<Kind> {
+fn png(d: &[u8], read: &mut usize) -> Option<Kind> {
     if !d.starts_with(b"\x89PNG\r\n\x1a\n") {
         return None;
     }
     let mut chunks = Vec::new();
     let mut at = 8;
     for _ in 0..MOST_CHUNKS {
+        *read += 8;
         let Some(head) = d.get(at..at + 8) else {
             return Some(Kind::Unfinished);
         };
@@ -175,6 +191,7 @@ fn png(d: &[u8]) -> Option<Kind> {
         };
         if is_data {
             let (body, crc) = chunk.split_at(len + 4);
+            *read += body.len();
             if crc32fast::hash(body).to_be_bytes() != crc {
                 return None;
             }
@@ -185,13 +202,14 @@ fn png(d: &[u8]) -> Option<Kind> {
     None
 }
 
-fn jpeg(d: &[u8]) -> Option<Kind> {
+fn jpeg(d: &[u8], read: &mut usize) -> Option<Kind> {
     if !d.starts_with(b"\xff\xd8\xff") {
         return None;
     }
     let mut memory = None;
     let mut at = 2;
     for _ in 0..MOST_CHUNKS {
+        *read += 4;
         let Some(&[0xff, marker]) = d.get(at..at + 2) else {
             return (at + 2 > d.len()).then_some(Kind::Unfinished);
         };
@@ -219,9 +237,11 @@ fn jpeg(d: &[u8]) -> Option<Kind> {
                 at += 2 + len;
                 if marker == 0xda {
                     // Entropy-coded data ends at the next real marker
-                    let end = d[at.min(d.len())..]
+                    let rest = &d[at.min(d.len())..];
+                    let end = rest
                         .windows(2)
                         .position(|w| w[0] == 0xff && w[1] != 0 && !(0xd0..=0xd7).contains(&w[1]));
+                    *read += end.unwrap_or(rest.len());
                     match end {
                         Some(end) => at += end,
                         None => return Some(Kind::Unfinished),
@@ -278,7 +298,7 @@ mod tests {
         let pdf = b"stream\r\nx\x9cabc";
         for data in [&zip[..], &gzip, jpeg, png, pdf] {
             for end in 0..=data.len() {
-                next(&data[..end], 0, true);
+                next(&data[..end], 0, true, &mut 1000);
             }
         }
     }

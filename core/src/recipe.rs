@@ -147,6 +147,7 @@ struct Usage {
     lanes: [usize; LANES],
     built: usize,
     streams: usize,
+    operations: usize,
 }
 
 impl Usage {
@@ -199,6 +200,10 @@ pub fn parse(mut data: &[u8], lane_lens: [usize; LANES]) -> Result<Vec<Op>> {
 fn parse_op(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<Op> {
     if depth > limits::DEPTH {
         return damaged("a recipe is nested too deeply");
+    }
+    usage.operations += 1;
+    if usage.operations > limits::OPERATIONS {
+        return damaged("a recipe has too many operations");
     }
     let code = get_byte(data)?;
     if code != RAW {

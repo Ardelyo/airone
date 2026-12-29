@@ -28,11 +28,17 @@ use crate::{
 
 const VERIFY: bool = false;
 
+/// Part of DEFLATE recipe version 1.
+const STEPS_PER_BYTE: u64 = 64;
+const FREE_STEPS: u64 = 4096;
+
 pub struct TokenPredictor {
     state: Box<dyn HashChainHolder>,
     params: TokenPredictorParameters,
     pending_reference: Option<DeflateTokenReference>,
     max_token_count: u32,
+    /// How many more hash chain entries may be looked at
+    steps_left: u64,
 }
 
 impl std::fmt::Debug for TokenPredictor {
@@ -54,7 +60,23 @@ impl TokenPredictor {
             params: *params,
             pending_reference: None,
             max_token_count: params.max_token_count.into(),
+            steps_left: 0,
         }
+    }
+
+    /// Allows the work for the next `len` bytes of plain text. A search looks at up to
+    /// `MAX_CHAIN` entries, so without this limit a few bytes could take hours.
+    pub fn allow_steps(&mut self, len: usize) {
+        self.steps_left = FREE_STEPS + STEPS_PER_BYTE * len as u64;
+    }
+
+    fn check_steps(&mut self) -> Result<()> {
+        let steps = self.state.take_steps();
+        if steps > self.steps_left {
+            return err_exit_code(ExitCode::PredictionFailure, "Too much searching");
+        }
+        self.steps_left -= steps;
+        Ok(())
     }
 
     pub fn checksum(&self) -> DebugHash {
@@ -293,6 +315,7 @@ impl TokenPredictor {
                 }
             }
 
+            self.check_steps()?;
             self.commit_token(target_token, input);
             freq.commit_token(target_token);
         }
@@ -385,6 +408,7 @@ impl TokenPredictor {
                 },
             );
 
+            self.check_steps()?;
             let mut predicted_ref: DeflateTokenReference;
             match self.predict_token(input) {
                 DeflateToken::Literal(l) => {
@@ -644,6 +668,7 @@ pub fn test_predictor_block_perfect() {
     let mut codec = AssertDefaultOnlyEncoder {};
 
     let mut input = PreflateInput::new(&plain_text);
+    predictor.allow_steps(plain_text.len());
 
     for i in 0..contents.blocks.len() {
         predictor

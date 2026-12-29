@@ -179,6 +179,31 @@ fn calculate_huffman_code_tree(code_lengths: &[u8]) -> Result<HuffmanTree> {
     Ok(HuffmanTree { tree, fast_decode })
 }
 
+/// Unlike other codes, distance codes may be incomplete (RFC 1951, section 3.2.7): a
+/// block with a single distance uses one bit for it, and one without matches has no
+/// distance codes at all. Encoders derived from miniz write both.
+fn calculate_distance_tree(code_lengths: &[u8]) -> Result<HuffmanTree> {
+    /// A leaf that is no valid distance code
+    const UNUSED: u16 = 0x8000;
+
+    let mut used = (0u16..).zip(code_lengths).filter(|&(_, &len)| len != 0);
+    let zero = match (used.next(), used.next()) {
+        (None, _) => UNUSED,
+        (Some((code, 1)), None) => !code,
+        _ => return calculate_huffman_code_tree(code_lengths),
+    };
+    let mut fast_decode = [(1, zero); 256];
+    fast_decode
+        .iter_mut()
+        .skip(1)
+        .step_by(2)
+        .for_each(|entry| entry.1 = UNUSED);
+    Ok(HuffmanTree {
+        tree: vec![zero, UNUSED],
+        fast_decode,
+    })
+}
+
 /// Reads the next Huffman encoded char from bitReader using the Huffman tree encoded in huffman_tree
 /// Huffman Nodes are encoded in the array of ints as follows:
 /// '0' child link of node 'N' is at huffman_tree[N], '1' child link is at huffman_tree[N + 1]
@@ -582,7 +607,7 @@ impl HuffmanReader {
 
         Ok(HuffmanReader {
             lit_huff_code_tree: calculate_huffman_code_tree(&lit_lengths)?,
-            dist_huff_code_tree: calculate_huffman_code_tree(&dist_lengths)?,
+            dist_huff_code_tree: calculate_distance_tree(&dist_lengths)?,
         })
     }
 
@@ -801,4 +826,18 @@ fn rountrip_test(encoding: HuffmanOriginalEncoding) {
         0x1234,
         "sentinal value didn't match"
     );
+}
+
+#[test]
+fn incomplete_distance_codes() {
+    let decode = |tree: &HuffmanTree, code| {
+        decode_symbol(&mut SingleCode { code }, &mut std::io::empty(), tree).unwrap()
+    };
+    let none = calculate_distance_tree(&[0]).unwrap();
+    assert!(decode(&none, 0) > 29 && decode(&none, 1) > 29);
+    let one = calculate_distance_tree(&[0, 0, 1, 0]).unwrap();
+    assert_eq!(decode(&one, 0), 2);
+    assert!(decode(&one, 1) > 29);
+    assert!(calculate_distance_tree(&[0, 2]).is_err());
+    assert!(calculate_distance_tree(&[1, 1, 1]).is_err());
 }

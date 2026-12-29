@@ -79,8 +79,9 @@ pub fn pack(
     input.fill()?;
     let pdf = scan::is_pdf(input.data());
     let mut failures = 0;
+    let mut waste = plan::WASTE;
     while !input.data().is_empty() {
-        let plan = plan::plan(input.data(), pdf, failures < MAX_FAILURES);
+        let plan = plan::plan(input.data(), pdf, failures < MAX_FAILURES, &mut waste);
         if plan.len > 0 {
             let source = &input.data()[..plan.len];
             let nodes = plan.nodes;

@@ -10,11 +10,13 @@ use crate::{
     PreflateConfig, Result,
     cabac_codec::{PredictionDecoderCabac, PredictionEncoderCabac},
     deflate::{
-        deflate_reader::DeflateParser, deflate_token::DeflateTokenBlock,
+        deflate_reader::{DeflateContents, DeflateParser},
+        deflate_token::DeflateTokenBlock,
         deflate_writer::DeflateWriter,
     },
-    estimator::preflate_parameter_estimator::{
-        TokenPredictorParameters, estimate_preflate_parameters,
+    estimator::{
+        add_policy_estimator::{DictionaryAddPolicy, estimate_add_policy},
+        preflate_parameter_estimator::{TokenPredictorParameters, estimate_with_policy},
     },
     params_codec::{read_params, write_params},
     preflate_error::{AddContext, ExitCode, PreflateError, err_exit_code},
@@ -22,6 +24,12 @@ use crate::{
     statistical_codec::{CodecCorrection, PredictionDecoder, PredictionEncoder},
     token_predictor::TokenPredictor,
 };
+
+#[cfg(test)]
+use crate::estimator::preflate_parameter_estimator::estimate_preflate_parameters;
+
+/// A stream is this many times longer than corrections that need no second attempt.
+const GOOD_ENOUGH: usize = 500;
 
 /// the data required to reconstruct the deflate stream exactly the way that it was
 struct ReconstructionData<'a> {
@@ -109,12 +117,9 @@ impl PreflateStreamProcessor {
     pub fn decompress(&mut self, compressed_data: &[u8]) -> Result<PreflateStreamChunkResult> {
         let contents = self.parser.parse(compressed_data)?;
 
-        let mut cabac_encoded = Vec::new();
-
-        let mut cabac_encoder =
-            PredictionEncoderCabac::new(&mut cabac_encoded);
-
         if let Some(predictor) = &mut self.predictor {
+            let mut cabac_encoded = Vec::new();
+            let mut cabac_encoder = PredictionEncoderCabac::new(&mut cabac_encoded);
             let mut input = PreflateInput::new(&self.parser.plain_text());
 
             // we are missing the last couple hashes in the dictionary since we didn't
@@ -158,31 +163,8 @@ impl PreflateStreamProcessor {
                 blocks: contents.blocks,
             })
         } else {
-            let params =
-                estimate_preflate_parameters(&contents, &self.parser.plain_text()).context()?;
-
-            if params.max_chain > self.max_chain_length {
-                return Err(PreflateError::new(
-                    ExitCode::NoCompressionCandidates,
-                    format!(
-                        "max_chain {} is larger than configured max_chain_length {}",
-                        params.max_chain, self.max_chain_length
-                    ),
-                ));
-            }
-
-            let mut input = PreflateInput::new(&self.parser.plain_text());
-
-            let mut token_predictor = TokenPredictor::new(&params);
-
-            predict_blocks(
-                &contents.blocks,
-                &mut token_predictor,
-                &mut cabac_encoder,
-                &mut input,
-            )?;
-
-            cabac_encoder.finish();
+            let (params, token_predictor, cabac_encoded) =
+                self.predict_first_chunk(&contents)?;
 
             let reconstruction_data = ReconstructionData {
                 parameters: params,
@@ -225,6 +207,73 @@ impl PreflateStreamProcessor {
                 blocks: contents.blocks,
             })
         }
+    }
+}
+
+impl PreflateStreamProcessor {
+    /// Finds the parameters that need the fewest corrections.
+    ///
+    /// The policy is guessed from the longest match whose inside is referenced. Without a
+    /// clear upper limit, that is just the longest one that happened to occur, so adding
+    /// everything is always tried too.
+    fn predict_first_chunk(
+        &self,
+        contents: &DeflateContents,
+    ) -> Result<(TokenPredictorParameters, TokenPredictor, Vec<u8>)> {
+        let open_end = !self.is_done();
+        let guess = estimate_add_policy(&contents.blocks);
+        let predicted = self.predict_with_policy(contents, guess, open_end);
+        let good_enough = contents.compressed_size / GOOD_ENOUGH;
+        if guess == DictionaryAddPolicy::AddAll
+            || (!open_end && matches!(&predicted, Ok(p) if p.2.len() <= good_enough))
+        {
+            return predicted;
+        }
+        match (
+            predicted,
+            self.predict_with_policy(contents, DictionaryAddPolicy::AddAll, open_end),
+        ) {
+            (Ok(guessed), Ok(all)) => {
+                // A match that contradicts a wrong guess would end the stream, while
+                // adding too much only costs corrections
+                let handicap = if open_end { 2 } else { 1 };
+                Ok(if guessed.2.len() * handicap <= all.2.len() {
+                    guessed
+                } else {
+                    all
+                })
+            }
+            (guessed, all) => guessed.or(all),
+        }
+    }
+
+    fn predict_with_policy(
+        &self,
+        contents: &DeflateContents,
+        add_policy: DictionaryAddPolicy,
+        open_end: bool,
+    ) -> Result<(TokenPredictorParameters, TokenPredictor, Vec<u8>)> {
+        let mut params =
+            estimate_with_policy(contents, self.parser.plain_text(), add_policy).context()?;
+        if open_end {
+            params = params.for_open_end();
+        }
+        if params.max_chain > self.max_chain_length {
+            return Err(PreflateError::new(
+                ExitCode::NoCompressionCandidates,
+                format!(
+                    "max_chain {} is larger than configured max_chain_length {}",
+                    params.max_chain, self.max_chain_length
+                ),
+            ));
+        }
+        let mut corrections = Vec::new();
+        let mut encoder = PredictionEncoderCabac::new(&mut corrections);
+        let mut input = PreflateInput::new(self.parser.plain_text());
+        let mut predictor = TokenPredictor::new(&params);
+        predict_blocks(&contents.blocks, &mut predictor, &mut encoder, &mut input)?;
+        encoder.finish();
+        Ok((params, predictor, corrections))
     }
 }
 
@@ -354,6 +403,7 @@ fn predict_blocks(
     encoder: &mut impl PredictionEncoder,
     input: &mut PreflateInput,
 ) -> Result<()> {
+    token_predictor.allow_steps(input.remaining() as usize);
     for i in 0..blocks.len() {
         token_predictor.predict_block(&blocks[i], encoder, input, i == blocks.len() - 1)?;
         // end of stream normally is the last block
@@ -399,6 +449,7 @@ fn recreate_blocks<D: PredictionDecoder>(
     max_output: usize,
     mut on_block: impl FnMut(DeflateTokenBlock),
 ) -> Result<()> {
+    token_predictor.allow_steps(input.remaining() as usize);
     loop {
         let block = token_predictor.recreate_block(decoder, input)?;
 

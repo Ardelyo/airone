@@ -46,8 +46,8 @@ Trailer       16 bytes; nothing follows it
 | 16 | u64 | XXH64 (seed 0) of bytes 0–15 followed by the stored bytes |
 | 24 | | Stored bytes |
 
-The hash is checked before the block is decompressed. A zstd block is one frame
-with a window of at most 4 MiB. The footer always uses codec 0.
+The hash is checked before the block is decompressed. A zstd block is
+exactly one frame with a window of at most 4 MiB, and nothing after it. The footer always uses codec 0.
 
 ### Lanes
 
@@ -135,10 +135,21 @@ them before rebuilding anything.
 | Content: all lanes together | 32 MiB, and the value in the header |
 | Built bytes: output, plus the content of every nested stream | 64 MiB |
 | Recipe | 4 MiB |
+| Operations of any kind | 262,144 |
 | DEFLATE, PNG and JPEG operations | 65,536 |
 | Nesting depth of operations | 4 |
 | Coefficient memory of one JPEG | 192 MiB |
-| Longest match search in a DEFLATE recipe | 4,096 steps |
+
+A DEFLATE recipe can also ask for a lot of work, because the match finder follows
+chains of earlier positions with the same hash. Every position that it visits is one
+step. These limits hold for every whole stream and for every part of a long one:
+
+| Per search or stream | Limit |
+|---|---:|
+| One search | 4,096 steps |
+| Whole stream or part | 4,096 steps, plus 64 per byte of its content |
+
+A writer that would exceed them stores the stream as it is.
 
 The output of all groups adds up to the original size in the header.
 

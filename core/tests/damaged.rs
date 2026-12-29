@@ -1,5 +1,7 @@
 mod common;
 
+use std::io::Write;
+
 use airone_core::{
     Error, Mode, limits,
     testing::{
@@ -340,6 +342,20 @@ fn every_rule_of_a_recipe_is_enforced() {
     let mut unknown = one(raw(0, 1));
     unknown.groups[0].last_mut().unwrap().1[0] = 9;
     assert!(unknown.error().contains("unknown operation"));
+
+    // Each one is small in the file, but not in memory
+    let copies = vec![raw(0, 1); limits::OPERATIONS + 1];
+    let many = Parts::new(copies.len() as u64, &[(0, vec![0; copies.len()])], &copies);
+    assert!(many.error().contains("too many operations"));
+}
+
+/// The matches in this file can only be found by searching the whole window every time.
+/// Without a limit on that, 421 bytes keep a reader busy for 10 seconds, and a little
+/// more for hours.
+#[test]
+fn a_recipe_cannot_ask_for_endless_searching() {
+    let error = try_unpack(include_bytes!("data/slow.air")).unwrap_err();
+    assert!(error.to_string().contains("cannot be rebuilt"));
 }
 
 #[test]
@@ -386,5 +402,36 @@ fn a_block_cannot_expand_beyond_its_length() {
             data: bomb.clone(),
         };
         assert!(block.decompress().is_err());
+    }
+}
+
+#[test]
+fn a_block_is_exactly_one_small_zstd_frame() {
+    let data = vec![7; 1000];
+    let block = |data| Block {
+        kind: BlockKind::Lane(0),
+        codec: Codec::Zstd,
+        original_len: 1000,
+        data,
+    };
+    let frame = |data: &[u8]| zstd::bulk::compress(data, 3).unwrap();
+    let with_window = |log| {
+        let mut encoder = zstd::stream::Encoder::new(Vec::new(), 3).unwrap();
+        encoder.window_log(log).unwrap();
+        encoder.write_all(&data).unwrap();
+        encoder.flush().unwrap();
+        encoder.finish().unwrap()
+    };
+    let skipped = b"\x50\x2a\x4d\x18\x01\0\0\0x";
+    assert!(block(frame(&data)).decompress().unwrap() == data);
+    assert!(block(with_window(22)).decompress().unwrap() == data);
+    for bad in [
+        with_window(23),
+        [frame(&data[..500]), frame(&data[500..])].concat(),
+        [skipped, &frame(&data)[..]].concat(),
+        [&frame(&data)[..], skipped].concat(),
+        [&frame(&data)[..], b"x"].concat(),
+    ] {
+        assert!(block(bad).decompress().is_err());
     }
 }

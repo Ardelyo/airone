@@ -24,6 +24,12 @@ The first commit that added `vendor/` contains the packages unmodified.
 - The plain text limit also counts stored blocks.
 - Sizes of Huffman tables and token lists read from corrections are checked before
   memory is reserved.
+- The match finder counts its steps and gives up after 4,096 for one search, or 64 per
+  byte of content. This is part of the recipe format, see `docs/format/air2.md`.
+- Blocks with one distance code or none are accepted, as RFC 1951 allows.
+- The writer tries a second way of filling the dictionary when the first guess fits
+  badly, and uses general parameters for a stream whose end it has not seen.
+- Debug output to stdout, which could end up in the packed file, is removed.
 
 Its own tests need the sample files of the preflate-rs repository at
 `vendor/samples`. Only `bool_coder`, `params_codec` and the output limit tests run

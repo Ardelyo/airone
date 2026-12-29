@@ -141,6 +141,31 @@ fn long_streams() {
     assert!(info.lanes[1].0 >= 40 * MIB as u64);
 }
 
+/// The beginning of a stream does not show every kind of match that follows.
+#[test]
+fn long_streams_that_change() {
+    let mut random = Random(18);
+    let words: Vec<_> = (0..5000)
+        .map(|_| {
+            let len = 2 + random.below(8);
+            let mut word = random.bytes(len);
+            word.iter_mut().for_each(|b| *b = b'a' + *b % 26);
+            word.push(b' ');
+            word
+        })
+        .collect();
+    let mut short_matches = Vec::new();
+    while short_matches.len() < 40 * MIB {
+        short_matches.extend(&words[random.below(5000)]);
+    }
+    let zeros_first = [vec![0; 30 * MIB], random.text(20 * MIB)].concat();
+    for data in [short_matches, zeros_first] {
+        let (_, info) = round_trip(&gzip(&data));
+        let unwrapped: u64 = info.lanes[1..6].iter().map(|lane| lane.0).sum();
+        assert!(unwrapped >= data.len() as u64, "{unwrapped} bytes");
+    }
+}
+
 #[test]
 fn long_stream_without_compression() {
     let noise = Random(17).bytes(70 * MIB);
@@ -242,4 +267,40 @@ fn many_small_files_inside_an_archive_are_judged_together() {
     let alone = round_trip(&inner).0.len();
     let nested = round_trip(&zip(&[("inner.zip", &inner)])).0.len();
     assert!(nested < alone + alone / 20, "{nested} instead of {alone}");
+}
+
+/// Everything here looks like the start of many streams that share one long end. Without
+/// limits, each of these small files takes minutes or hours.
+#[test]
+fn files_made_to_waste_time() {
+    let gzip_header = b"\x1f\x8b\x08\0\0\0\0\0\0\x03";
+    let names = b"\x1f\x8b\x08\x18abcdef".repeat(2 * MIB);
+    let images = [
+        b"\xff\xd8\xff\xe0\0\x04".repeat(100_000),
+        b"\xff\xd8\xff\xda\0\x02".to_vec(),
+        vec![0; 10 * MIB],
+    ]
+    .concat();
+    // Every header is hidden in a stored block of the stream before it
+    let member = [&gzip_header[..], b"\0\x0a\0\xf5\xff"].concat();
+    let empty_blocks = [
+        &member.repeat(10_000)[..],
+        gzip_header,
+        &[0, 0, 0, 0xff, 0xff].repeat(MIB),
+        &[7; 100],
+    ]
+    .concat();
+    for (name, data) in [
+        ("names", names),
+        ("images", images),
+        ("empty blocks", empty_blocks),
+    ] {
+        for data in [gzip(&data), [gzip_header, &data[..]].concat()] {
+            let start = std::time::Instant::now();
+            round_trip(&data);
+            let seconds = start.elapsed().as_secs();
+            println!("{name}: {seconds} s");
+            assert!(seconds < 60, "{name}: {seconds} s");
+        }
+    }
 }

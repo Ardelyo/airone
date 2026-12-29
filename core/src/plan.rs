@@ -19,8 +19,10 @@ pub const STREAM: usize = 24 << 20;
 const CONTENT: usize = limits::CONTENT - (4 << 20);
 const BUILT: usize = limits::BUILT - (4 << 20);
 const RECIPE: usize = limits::BLOCK - (1 << 18);
-/// Decoded bytes that led to nothing. Stops files made to waste time.
-const WASTE: usize = 128 << 20;
+/// Bytes that may be read and decoded in vain. Stops files made to waste time. The
+/// budget is for the whole file and grows with what has been handled.
+pub const WASTE: usize = 128 << 20;
+const WASTE_PER_BYTE: usize = 8;
 /// Shorter streams cost more than they save.
 const SHORTEST: usize = 32;
 /// Upper bound for a RAW operation and the numbers of a stream operation.
@@ -67,17 +69,17 @@ pub struct LongStream {
     pub xml: bool,
 }
 
-struct Budget {
+struct Budget<'a> {
     content: usize,
     built: usize,
     recipe: usize,
     streams: usize,
-    waste: usize,
+    waste: &'a mut usize,
     /// A nested stream was left out because it did not fit.
     refused: bool,
 }
 
-impl Budget {
+impl Budget<'_> {
     /// Takes the costs of one more stream, or nothing if they do not fit.
     fn take(&mut self, content: usize, built: usize, chunks: usize) -> bool {
         let recipe = RECIPE_PER_STREAM + 4 * chunks;
@@ -97,14 +99,20 @@ impl Budget {
 
 /// Plans the group at the start of `source`, which is not empty and holds at least
 /// `BUFFER` bytes unless the file ends there. Without `long_streams`, streams that are
-/// too long for a group are not looked at.
-pub fn plan(source: &[u8], pdf: bool, long_streams: bool) -> Plan {
+/// too long for a group are not looked at. `waste` starts as `WASTE` for a file.
+pub fn plan(source: &[u8], pdf: bool, long_streams: bool, waste: &mut usize) -> Plan {
+    let plan = plan_group(source, pdf, long_streams, waste);
+    *waste = (*waste + WASTE_PER_BYTE * plan.len).min(WASTE);
+    plan
+}
+
+fn plan_group(source: &[u8], pdf: bool, long_streams: bool, waste: &mut usize) -> Plan {
     let mut budget = Budget {
         content: CONTENT,
         built: BUILT,
         recipe: RECIPE,
         streams: limits::STREAMS,
-        waste: WASTE,
+        waste,
         refused: false,
     };
     let mut nodes: Vec<Node> = Vec::new();
@@ -117,14 +125,16 @@ pub fn plan(source: &[u8], pdf: bool, long_streams: bool) -> Plan {
         long_stream: None,
     };
 
-    while budget.waste > 0 {
+    while *budget.waste > 0 {
         // Look only as far as this group can reach
         let reach = (done + budget.content.min(budget.built)).min(source.len());
-        let Some(candidate) = scan::next(source, from, pdf).filter(|c| c.header < reach) else {
+        let Some(candidate) =
+            scan::next(source, from, pdf, budget.waste).filter(|c| c.header < reach)
+        else {
             break;
         };
         let header = candidate.header;
-        let decoded = decode(source, &candidate, STREAM, &mut budget.waste);
+        let decoded = decode(source, &candidate, STREAM, budget.waste);
         match decoded {
             Decoded::Node(node) => {
                 let gap = node.range.start - done;
@@ -192,12 +202,12 @@ fn nested(source: &[u8], depth: usize, budget: &mut Budget) -> Vec<Node> {
     let pdf = scan::is_pdf(source);
     let mut nodes: Vec<Node> = Vec::new();
     let mut from = 0;
-    while budget.waste > 0 {
-        let Some(candidate) = scan::next(source, from, pdf) else {
+    while *budget.waste > 0 {
+        let Some(candidate) = scan::next(source, from, pdf, budget.waste) else {
             break;
         };
         let limit = STREAM.min(budget.built);
-        from = match decode(source, &candidate, limit, &mut budget.waste) {
+        from = match decode(source, &candidate, limit, budget.waste) {
             Decoded::Node(node) => {
                 let end = node.range.end;
                 // The source of the first child makes the parent a nested stream
@@ -208,7 +218,7 @@ fn nested(source: &[u8], depth: usize, budget: &mut Budget) -> Vec<Node> {
                 if budget.take(more, content + parent, chunks) {
                     nodes.push(with_children(node, depth + 1, budget));
                 } else {
-                    budget.waste = budget.waste.saturating_sub(content);
+                    *budget.waste = budget.waste.saturating_sub(content);
                     budget.refused = true;
                 }
                 end
@@ -370,7 +380,8 @@ fn inflate(data: &[u8], limit: usize, waste: &mut usize) -> Inflated {
             Err(_) => break Inflated::Invalid,
         }
     };
-    *waste = waste.saturating_sub(content.len());
+    // A long run of empty blocks costs time without giving any content
+    *waste = waste.saturating_sub(decoder.total_in() as usize + content.len());
     result
 }
 

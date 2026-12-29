@@ -13,10 +13,11 @@ use crate::hash_algorithm::{
     ZlibRotatingHash, ZlibRotatingHashFixed,
 };
 use crate::hash_chain::{HashChain, HashChainDefault, HashChainLibflate4, MAX_UPDATE_HASH_BATCH};
+use crate::params_codec::MAX_CHAIN;
 use crate::preflate_error::{ExitCode, Result, err_exit_code};
 use crate::preflate_input::PreflateInput;
 
-use std::cmp;
+use std::{cell::Cell, cmp};
 
 #[derive(Debug, Copy, Clone)]
 #[allow(dead_code)]
@@ -118,6 +119,9 @@ pub trait HashChainHolder {
     /// get the new distance based on the number of hops
     fn hop_match(&self, len: u32, hops: u32, input: &PreflateInput) -> Result<u32>;
 
+    /// Returns how many hash chain entries were looked at since the last call.
+    fn take_steps(&self) -> u64;
+
     /// when we continue compression on a block, we won't have added the last
     /// n - 1 hashes to the dictionary. Add them here.
     fn add_missing_previous_hash(&mut self, input: &PreflateInput);
@@ -164,6 +168,10 @@ impl HashChainHolder for () {
         unimplemented!()
     }
 
+    fn take_steps(&self) -> u64 {
+        0
+    }
+
     fn add_missing_previous_hash(&mut self, _input: &PreflateInput) {}
 
     fn verify_hash(&self, _dist: Option<DeflateTokenReference>) {}
@@ -176,6 +184,7 @@ struct HashChainHolderImpl<H: HashChain> {
     hash: H,
     params: TokenPredictorParameters,
     window_bytes: u32,
+    steps: Cell<u64>,
 }
 
 impl<H: HashChain + 'static> HashChainHolder for HashChainHolderImpl<H> {
@@ -213,14 +222,12 @@ impl<H: HashChain + 'static> HashChainHolder for HashChainHolderImpl<H> {
             return err_exit_code(ExitCode::InvalidDeflate, "max_len < target_reference.len()");
         }
 
-        let max_chain_org = 0xffff; // max hash chain length
-        let mut max_chain = max_chain_org; // max hash chain length
         let best_len = target_reference.len();
         let mut hops = 0;
 
         let cur_max_dist = std::cmp::min(input.pos(), self.window_bytes);
 
-        for dist in self.hash.iterate::<0>(input) {
+        for dist in self.count(self.hash.iterate::<0>(input)).take(MAX_CHAIN as usize) {
             if dist > cur_max_dist {
                 break;
             }
@@ -239,14 +246,7 @@ impl<H: HashChain + 'static> HashChainHolder for HashChainHolderImpl<H> {
                     break;
                 }
             }
-
-            if max_chain <= 1 {
-                break;
-            }
-
-            max_chain -= 1;
         }
-        self.hash.assert_dictionary_valid(*target_reference, input);
 
         err_exit_code(ExitCode::MatchNotFound, "no match found")
     }
@@ -262,7 +262,7 @@ impl<H: HashChain + 'static> HashChainHolder for HashChainHolderImpl<H> {
         let cur_max_dist = std::cmp::min(input.pos(), self.window_bytes);
         let mut current_hop = 0;
 
-        for dist in self.hash.iterate::<0>(input) {
+        for dist in self.count(self.hash.iterate::<0>(input)).take(MAX_CHAIN as usize) {
             if dist > cur_max_dist {
                 break;
             }
@@ -279,6 +279,10 @@ impl<H: HashChain + 'static> HashChainHolder for HashChainHolderImpl<H> {
         }
 
         err_exit_code(ExitCode::RecompressFailed, "no match found")
+    }
+
+    fn take_steps(&self) -> u64 {
+        self.steps.take()
     }
 
     /// adds the hashes that couldn't be added because we were at the boundary.
@@ -324,7 +328,14 @@ impl<H: HashChain> HashChainHolderImpl<H> {
             hash,
             window_bytes: 1 << params.window_bits,
             params: *params,
+            steps: Cell::new(0),
         }
+    }
+
+    /// Counts the entries that are taken from a hash chain.
+    #[inline(always)]
+    fn count(&self, entries: impl Iterator<Item = u32>) -> impl Iterator<Item = u32> {
+        entries.inspect(|_| self.steps.set(self.steps.get() + 1))
     }
 
     #[inline]
@@ -378,7 +389,7 @@ impl<H: HashChain> HashChainHolderImpl<H> {
 
         let best_len = prev_len.max(1);
 
-        let iter = self.hash.iterate::<OFFSET>(input);
+        let iter = self.count(self.hash.iterate::<OFFSET>(input));
 
         match_less3::<OFFSET>(
             input,

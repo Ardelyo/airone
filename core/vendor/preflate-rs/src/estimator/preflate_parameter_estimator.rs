@@ -7,14 +7,15 @@
 use crate::{
     bit_helper::bit_length,
     deflate::{deflate_constants, deflate_reader::DeflateContents},
-    estimator::{add_policy_estimator::DictionaryAddPolicy, preflate_parse_config::MatchingType},
+    estimator::{add_policy_estimator::DictionaryAddPolicy, preflate_parse_config::{MatchingType, SLOW_PREFLATE_PARSER_SETTINGS}},
     hash_algorithm::HashAlgorithm,
     preflate_error::Result,
     preflate_input::PlainText,
 };
 
+#[cfg(test)]
+use super::add_policy_estimator::estimate_add_policy;
 use super::{
-    add_policy_estimator::estimate_add_policy,
     complevel_estimator::estimate_preflate_comp_level,
     preflate_stream_info::{PreflateStreamInfo, extract_preflate_info},
 };
@@ -59,9 +60,20 @@ pub enum BlockTypeStrategy {
 }
 
 /// From the plain text and the preflate blocks, estimate the preflate parameters
+#[cfg(test)]
 pub fn estimate_preflate_parameters(
     deflate_contents: &DeflateContents,
     plain_text: &PlainText,
+) -> Result<TokenPredictorParameters> {
+    let add_policy = estimate_add_policy(&deflate_contents.blocks);
+    estimate_with_policy(deflate_contents, plain_text, add_policy)
+}
+
+/// Estimates the parameters apart from `add_policy`.
+pub fn estimate_with_policy(
+    deflate_contents: &DeflateContents,
+    plain_text: &PlainText,
+    add_policy: DictionaryAddPolicy,
 ) -> Result<TokenPredictorParameters> {
     let info = extract_preflate_info(&deflate_contents.blocks);
 
@@ -92,7 +104,6 @@ pub fn estimate_preflate_parameters(
 
     let window_bits = estimate_preflate_window_bits(info.max_dist);
     let mem_level = estimate_preflate_mem_level(info.max_tokens_per_block);
-    let add_policy = estimate_add_policy(&deflate_contents.blocks);
 
     //let hash_shift = 5;
     //let hash_mask = 32767;
@@ -128,6 +139,41 @@ pub fn estimate_preflate_parameters(
         hash_algorithm: cl.hash_algorithm,
         block_type_strategy: estimate_preflate_huff_strategy(&info),
     })
+}
+
+impl TokenPredictorParameters {
+    /// Makes parameters that were estimated from the beginning of a stream usable for
+    /// the rest of it, which can contain matches of a kind that has not occurred yet.
+    pub fn for_open_end(self) -> Self {
+        if self.strategy == PreflateStrategy::Default {
+            return Self {
+                very_far_matches_detected: true,
+                window_bits: 15,
+                ..self
+            };
+        }
+        // Nothing is known about the matches, so assume zlib at level 6
+        let zlib = &SLOW_PREFLATE_PARSER_SETTINGS[2];
+        Self {
+            matches_to_start_detected: false,
+            very_far_matches_detected: true,
+            window_bits: 15,
+            strategy: PreflateStrategy::Default,
+            nice_length: zlib.nice_length,
+            add_policy: zlib.dictionary_add_policy,
+            max_token_count: 16383,
+            zlib_compatible: true,
+            max_dist_3_matches: 4096,
+            matching_type: zlib.match_type,
+            max_chain: zlib.max_chain,
+            min_len: 3,
+            hash_algorithm: HashAlgorithm::Zlib {
+                hash_mask: 0x7fff,
+                hash_shift: 5,
+            },
+            block_type_strategy: BlockTypeStrategy::Dynamic,
+        }
+    }
 }
 
 #[derive(Debug, Copy, Clone, Eq, PartialEq)]

@@ -93,6 +93,8 @@ class StreamManifest:
             window_size=data["window_size"],
             window_count=data["window_count"],
         )
+        if not isinstance(manifest.total_original_size, int):
+            raise ValueError("total_original_size is not a number")
         for wd in data["windows"]:
             manifest.windows.append(WindowRecord(**wd))
         return manifest
@@ -202,7 +204,9 @@ class StreamingCompressor:
 
         with atomic_write(output_path) as out:
             for i, record in enumerate(manifest.windows):
-                decompressed = self._decompress_window(stream_data, record)
+                # What the windows claim is not trusted, only the total that was checked
+                room = manifest.total_original_size - bytes_written
+                decompressed = self._decompress_window(stream_data, record, room)
 
                 out.write(decompressed)
                 bytes_written += len(decompressed)
@@ -247,14 +251,22 @@ class StreamingCompressor:
     # Internal helpers
     # ------------------------------------------------------------------
 
-    def _decompress_window(self, stream_data: bytes, record: WindowRecord) -> bytes:
+    def _decompress_window(
+        self,
+        stream_data: bytes,
+        record:      WindowRecord,
+        max_output:  Optional[int] = None,
+    ) -> bytes:
         """Decompress one window and check it against its stored hash."""
         try:
             window_bytes = stream_data[
                 record.stream_offset:
                 record.stream_offset + record.compressed_size
             ]
-            data = self._codec.decompress(window_bytes, {})
+            if max_output is None:
+                data = self._codec.decompress(window_bytes, {})
+            else:
+                data = self._codec.decompress_limited(window_bytes, {}, max_output)
         except Exception as exc:
             raise DecompressionError(
                 f"Window {record.window_index} is damaged: {exc}"

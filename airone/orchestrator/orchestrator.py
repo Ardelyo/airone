@@ -48,7 +48,8 @@ class AirOneConfig:
     # AIR2 files (PDF, ZIP, Office, GZIP, JPEG): "standard", or "small", which
     # takes much longer to compress
     mode:                      str   = "standard"
-    # Refuse to restore files that are larger than this many bytes
+    # Refuse to restore files that are larger than this many bytes. Holds for damaged
+    # and hostile files too, whatever size they claim
     max_output:                Optional[int] = None
 
 
@@ -282,9 +283,14 @@ class CompressionOrchestrator:
         strategy_name = _strategy_of(metadata)
 
         try:
-            raw_data = self._registry.get(strategy_name).decompress(
-                container["compressed_data"], metadata
-            )
+            compressor = self._registry.get(strategy_name)
+            data = container["compressed_data"]
+            if self._config.max_output is None:
+                raw_data = compressor.decompress(data, metadata)
+            else:
+                raw_data = compressor.decompress_limited(
+                    data, metadata, self._config.max_output
+                )
         except AirOneError:
             raise
         except Exception as exc:

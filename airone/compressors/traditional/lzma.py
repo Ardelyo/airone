@@ -10,6 +10,7 @@ import lzma
 import time
 
 from airone.compressors.base import BaseCompressor, CompressionResult
+from airone.core.verification import collect
 from airone.exceptions import CompressionError, DecompressionError
 
 
@@ -72,3 +73,25 @@ class LZMACompressor(BaseCompressor):
             raise DecompressionError(
                 f"LZMACompressor: decompression failed: {exc}"
             ) from exc
+
+    def decompress_limited(
+        self, compressed_data: bytes, metadata: dict, max_output: int
+    ) -> bytes:
+        # The highest preset needs 65 MB to decompress
+        decoder = lzma.LZMADecompressor(memlimit=1 << 27)
+        data = [compressed_data]
+
+        def read(room: int) -> bytes:
+            if decoder.eof:
+                return b""
+            return decoder.decompress(data.pop() if data else b"", max_length=room)
+
+        try:
+            restored = collect(read, max_output)
+        except (lzma.LZMAError, EOFError) as exc:
+            raise DecompressionError(
+                f"LZMACompressor: decompression failed: {exc}"
+            ) from exc
+        if not decoder.eof:
+            raise DecompressionError("LZMACompressor: the data ends too early")
+        return restored

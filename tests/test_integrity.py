@@ -9,6 +9,7 @@ import random
 import shutil
 import stat
 import struct
+import tracemalloc
 import warnings
 
 import pytest
@@ -22,7 +23,12 @@ from airone.core.atomic import atomic_write
 from airone.core.file_format import AirFileFormat
 from airone.core.streaming import StreamingCompressor
 from airone.core.verification import verify_lossless
-from airone.exceptions import AirOneError, CompressionError, IntegrityWarning
+from airone.exceptions import (
+    AirOneError,
+    CompressionError,
+    DecompressionError,
+    IntegrityWarning,
+)
 from airone.orchestrator.orchestrator import (
     AirOneConfig,
     CompressionOrchestrator,
@@ -533,3 +539,74 @@ def test_stream_with_a_missing_window_is_rejected(tmp_path):
     with pytest.raises(AirOneError, match="missing"):
         stream.decompress_file(str(tmp_path / "s.air"), str(tmp_path / "out"))
     assert not (tmp_path / "out").exists()
+
+
+def _memory_for(path, max_output):
+    """Restores a hostile file. Returns the most memory that Python used for it."""
+    orchestrator = CompressionOrchestrator(config=AirOneConfig(max_output=max_output))
+    out = path.with_suffix(".out")
+    tracemalloc.start()
+    try:
+        with pytest.raises(DecompressionError):
+            orchestrator.decompress_file(str(path), str(out))
+        return tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+        assert not out.exists()
+
+
+@pytest.mark.parametrize("compressor", [ZstdCompressor(), BrotliCompressor(), LZMACompressor()])
+def test_size_limit_holds_for_files_that_lie_about_their_size(tmp_path, compressor):
+    result = compressor.compress(bytes(50_000_000))
+    result.original_size = 10
+    result.metadata["strategy_name"] = compressor.name
+    path = tmp_path / "bomb.air"
+    AirFileFormat.write(str(path), result)
+    assert _memory_for(path, max_output=1000) < 10_000_000  # LZMA needs 8 MB
+
+
+def test_size_limit_holds_for_streams_that_lie_about_their_size(tmp_path):
+    source = tmp_path / "zeros"
+    source.write_bytes(bytes(50_000_000))
+    path = tmp_path / "bomb.air"
+    StreamingCompressor(window_size=1 << 26).compress_file(str(source), str(path))
+    manifest, data = StreamingCompressor()._unpackage(str(path))
+    for window_lies in (False, True):
+        fields = json.loads(manifest.to_json())
+        fields["total_original_size"] = 10
+        if window_lies:
+            fields["windows"][0]["original_size"] = 10
+        text = json.dumps(fields).encode()
+        path.write_bytes(StreamingCompressor.MAGIC + len(text).to_bytes(8, "big") + text + data)
+        assert _memory_for(path, max_output=1000) < 10_000_000  # LZMA needs 8 MB
+
+
+@pytest.mark.parametrize("compressor", [ZstdCompressor(), BrotliCompressor(), LZMACompressor()])
+def test_limited_decompression_gives_the_same_bytes(compressor):
+    for data in (b"", b"x", TEXT, random.Random(1).randbytes(3_000_000), bytes(3_000_000)):
+        packed = compressor.compress(data).compressed_data
+        assert compressor.decompress_limited(packed, {}, len(data)) == data
+        assert compressor.decompress_limited(packed, {}, len(data) + 1) == data
+        if data:
+            with pytest.raises(DecompressionError, match="more than allowed"):
+                compressor.decompress_limited(packed, {}, len(data) - 1)
+
+
+def test_strategies_without_a_reliable_limit_are_refused(tmp_path):
+    path = tmp_path / "old.air"
+    write_legacy_air(path, GradientCompressor().compress(gradient_png()))
+    orchestrator = CompressionOrchestrator(config=AirOneConfig(max_output=10**9))
+    with pytest.raises(DecompressionError, match="cannot be restored with a size limit"):
+        orchestrator.decompress_file(str(path), str(tmp_path / "out.png"))
+
+
+@pytest.mark.parametrize("size", ["10", None, 1.5])
+def test_stream_with_a_strange_size_is_rejected(tmp_path, size):
+    text = json.dumps({"total_original_size": size, "window_size": 1, "window_count": 0,
+                       "windows": []}).encode()
+    path = tmp_path / "s.air"
+    path.write_bytes(StreamingCompressor.MAGIC + len(text).to_bytes(8, "big") + text)
+    with pytest.raises(DecompressionError, match="manifest is damaged"):
+        CompressionOrchestrator(
+            config=AirOneConfig(max_output=5)
+        ).decompress_file(str(path), str(tmp_path / "out"))

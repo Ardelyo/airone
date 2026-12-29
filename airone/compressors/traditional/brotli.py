@@ -11,6 +11,7 @@ import time
 import brotli
 
 from airone.compressors.base import BaseCompressor, CompressionResult
+from airone.core.verification import collect
 from airone.exceptions import CompressionError, DecompressionError
 
 
@@ -79,3 +80,22 @@ class BrotliCompressor(BaseCompressor):
             raise DecompressionError(
                 f"BrotliCompressor: decompression failed: {exc}"
             ) from exc
+
+    def decompress_limited(
+        self, compressed_data: bytes, metadata: dict, max_output: int
+    ) -> bytes:
+        decoder = brotli.Decompressor()
+        data = [compressed_data]
+
+        def read(room: int) -> bytes:
+            return decoder.process(data.pop() if data else b"", output_buffer_limit=room)
+
+        try:
+            restored = collect(read, max_output)
+        except brotli.error as exc:
+            raise DecompressionError(
+                f"BrotliCompressor: decompression failed: {exc}"
+            ) from exc
+        if not decoder.is_finished():
+            raise DecompressionError("BrotliCompressor: the data ends too early")
+        return restored

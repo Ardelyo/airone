@@ -1,33 +1,43 @@
 import hashlib
+from typing import Callable, Optional
+
+from airone.exceptions import DecompressionError
+
 
 def verify_lossless(original_data: bytes, decompressed_data: bytes) -> bool:
-    """Verifies that the decompressed data exactly matches the original data."""
-    if original_data == decompressed_data:
-        return True
+    """True only when both are the same, byte for byte."""
+    return original_data == decompressed_data
 
-    # Check if both are PNG images and pixel-perfect (Semantic lossless)
-    if original_data.startswith(b'\x89PNG\r\n\x1a\n') and decompressed_data.startswith(b'\x89PNG\r\n\x1a\n'):
-        try:
-            from PIL import Image
-            import io
-            img1 = Image.open(io.BytesIO(original_data))
-            img2 = Image.open(io.BytesIO(decompressed_data))
-            if img1.size != img2.size or img1.mode != img2.mode:
-                return False
-            data1 = list(img1.getdata())
-            data2 = list(img2.getdata())
-            
-            for p1, p2 in zip(data1, data2):
-                if not all(abs(int(c1) - int(c2)) <= 2 for c1, c2 in zip(p1, p2)):
-                    return False
-            return True
-        except Exception:
-            return False
-            
-    return False
 
 def get_hash(data: bytes) -> str:
     """Return SHA256 string for data"""
     h = hashlib.sha256()
     h.update(data)
     return h.hexdigest()
+
+
+def check_size(original_size: int, max_output: Optional[int]) -> None:
+    """Refuse to restore a file that is larger than the caller allows."""
+    if max_output is not None and original_size > max_output:
+        raise DecompressionError(
+            f"The original file has {original_size} bytes, more than allowed"
+        )
+
+
+def collect(read: Callable[[int], bytes], max_output: int) -> bytes:
+    """
+    Join what *read* returns until it returns nothing. *read* gets the most bytes that
+    are still useful. Fails as soon as there are more than *max_output* bytes.
+    """
+    parts = []
+    size = 0
+    while size <= max_output:
+        # Asks for one byte more than allowed, to notice when there is more
+        part = read(min(max_output + 1 - size, 1 << 20))
+        if not part:
+            return b"".join(parts)
+        parts.append(part)
+        size += len(part)
+    raise DecompressionError(
+        f"The file contains more than {max_output} bytes, more than allowed"
+    )

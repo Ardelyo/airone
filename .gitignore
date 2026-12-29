@@ -32,3 +32,9 @@ venv.bak/
 *.air
 models/*.pt
 TEST_*.air
+
+# Rust
+core/target/
+core/target-wheel/
+!core/tests/golden/*
+!core/tests/data/*

@@ -93,7 +93,7 @@ class ONNXSession:
         except ImportError as exc:
             raise ImportError(
                 "onnxruntime is required for neural codecs. "
-                "Install it with: pip install airone[ml]"
+                "Install it with: pip install onnxruntime"
             ) from exc
 
         opts = ort.SessionOptions()

@@ -1,0 +1,19 @@
+--- a/src/main.rs
++++ b/src/main.rs
+@@ -25,14 +25,14 @@
+         let t=&d[q+4..q+8]; if t==b"IDAT"{ if crc32fast::hash(&d[q+4..q+8+l]).to_be_bytes()!=d[q+8+l..q+12+l]{ok=false} c.push((q+8,l)) } else if !c.is_empty(){break} q+=12+l}
+       if ok&&!c.is_empty(){v.push(Cand::Png(p,c));p=q;continue} }
+     p+=1 } v}
+-fn unwrap(d:&[u8])->Option<(Vec<u8>,Vec<u8>,usize)>{ let cfg=preflate_rs::PreflateConfig{max_chain_length:4096,plain_text_limit:256<<20,verify_compression:true};
++fn unwrap(d:&[u8])->Option<(Vec<u8>,Vec<u8>,usize)>{ let cfg=preflate_rs::PreflateConfig{max_chain_length:4096,plain_text_limit:256<<20,verify_compression:std::env::var("NOV").is_err()};
+   let r=std::panic::catch_unwind(||{let mut s=preflate_rs::PreflateStreamProcessor::new(&cfg);let r=s.decompress(d).ok()?; if !s.is_done(){return None}
+     let used=r.compressed_size; Some((s.detach_plain_text().text().to_vec(),r.corrections,used))}); r.ok().flatten()}
+ fn classify(p:&[u8],pdf:bool,xml:bool)->usize{ if xml||p.starts_with(b"<?xml"){return 4} if !pdf{return 7}
+   let h=&p[..p.len().min(4096)]; let t=h.iter().filter(|&&c|c==9||c==10||c==13||(32..127).contains(&c)).count(); if t*100>=h.len()*92{return 1}
+   if p.starts_with(b"%!")||p.starts_with(&[0,1,0,0])||p.starts_with(b"true")||p.starts_with(b"OTTO")||(p.len()>4&&p[0]==1&&p[1]==0&&p[2]==4){return 2} 3}
+ fn worth(p:&[u8],c:&[u8],orig:usize)->bool{ if orig<65536&&c.len()*12<orig&&p.len()*10>orig*13{return true} // small+compressible: solid grouping wins
+- zstd::bulk::compress(p,6).unwrap().len()+c.len() < orig+orig/50 }
++ zstd::bulk::compress(p,1).unwrap().len()+c.len() < orig+orig/50 }
+ fn lep(j:&[u8])->Option<Vec<u8>>{ std::panic::catch_unwind(||{let f=lepton_jpeg::EnabledFeatures::compat_lepton_vector_write();
+    lepton_jpeg::encode_lepton_verify(j,&f,&lepton_jpeg::DEFAULT_THREAD_POOL).ok().map(|x|x.0)}).ok().flatten()}
+ fn analyze(d:&[u8],depth:u32)->Vec<Node>{ let pdf=d.len()>1024&&d[..1024].windows(5).any(|w|w==b"%PDF-");

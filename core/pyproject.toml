@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.7,<2"]
+build-backend = "maturin"
+
+[project]
+name = "airone-core"
+description = "Reads and writes AIR2 files for AirOne"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "MIT AND Apache-2.0" }
+dynamic = ["version"]
+
+[tool.maturin]
+features = ["python"]
+strip = true

@@ -1,12 +1,8 @@
-import pytest
-import tempfile
-import os
-
 from scripts.deep_benchmark import CORPUS_DIR, gen_gradient_png
 from airone.orchestrator.orchestrator import CompressionOrchestrator
 from airone.compressors.procedural.gradient import GradientCompressor
 
-def test_gradient_routing():
+def test_gradient_routing(tmp_path):
     """Verify that a gradient image routes to procedural_gradient correctly."""
     gradient_path = CORPUS_DIR / "gradient_4096.png"
     if not gradient_path.exists():
@@ -26,15 +22,10 @@ def test_gradient_routing():
     compressor = GradientCompressor()
     assert compressor.can_handle(analysis) is True
 
-    # Compress end to end and assert the strategy names
-    with tempfile.NamedTemporaryFile(suffix=".air", delete=False) as f:
-        out_path = f.name
-        
-    try:
-        result = orch.compress_file(str(gradient_path), out_path)
-        assert result.strategy_name == "procedural_gradient"
-        # On a large image: gradient_params are ~200 bytes vs MB of raw pixels
-        assert result.ratio > 200.0
-    finally:
-        if os.path.exists(out_path):
-            os.remove(out_path)
+    # Redrawing the image gives different bytes on machines with another zlib build,
+    # so new files are stored another way and come back unchanged everywhere.
+    air_path, out_path = tmp_path / "g.air", tmp_path / "g.png"
+    result = orch.compress_file(str(gradient_path), str(air_path))
+    assert result.strategy_name != "procedural_gradient"
+    orch.decompress_file(str(air_path), str(out_path))
+    assert out_path.read_bytes() == gradient_path.read_bytes()

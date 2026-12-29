@@ -25,3 +25,18 @@ class StrategyError(AirOneError):
 class ReferenceNotFoundError(AirOneError):
     """Raised when reference DB lookup fails"""
     pass
+
+
+class AirOneWarning(UserWarning):
+    """Something that the user should know, although the operation succeeded"""
+    pass
+
+
+class CoreMissingWarning(AirOneWarning):
+    """A file was compressed less than possible, because the core is not installed"""
+    pass
+
+
+class IntegrityWarning(AirOneWarning):
+    """A file was restored, but AirOne cannot prove it equals the original"""
+    pass

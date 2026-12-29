@@ -2,6 +2,8 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Optional
 
+from airone.exceptions import DecompressionError
+
 @dataclass
 class CompressionResult:
     """Standard result format for all compressors"""
@@ -48,6 +50,18 @@ class BaseCompressor(ABC):
         """Decompress data"""
         pass
     
+    def decompress_limited(
+        self, compressed_data: bytes, metadata: dict, max_output: int
+    ) -> bytes:
+        """
+        Decompress data that may be hostile. Raises DecompressionError as soon as there
+        are more than *max_output* bytes, without producing the rest first.
+        """
+        raise DecompressionError(
+            f"Files stored with '{self.name}' cannot be restored with a size limit, because "
+            f"the limit could not be guaranteed. Remove it if you trust this file."
+        )
+
     def supports_streaming(self) -> bool:
         """Whether this compressor supports streaming"""
         return False

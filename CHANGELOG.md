@@ -5,6 +5,35 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [Unreleased]
+
+### Added
+- **AIR2 format for PDF, ZIP, Office, GZIP and JPEG files.** On 190 public files (195 MB) the result was 65.9% of the original size, or 61.1% with `--mode small`; before it was 87.4%. Every part is rebuilt and compared before it is written. The format is specified in `docs/format/air2.md`.
+- The Rust core in `core/`, an optional package that reads and writes AIR2. Without it, these files are compressed as before, with a warning.
+- `airone compress --mode small`, and `airone decompress --max-output BYTES` for files from strangers. The limit also holds for files that lie about their size. Files stored with a strategy that has no such limit are refused: some JSON files, and images and PDFs from older versions.
+- `airone decompress` also opens files written by `StreamingCompressor`.
+- The progress bar shows the real progress of AIR2 files.
+
+### Fixed
+- **Files that could not be opened again.** `.air` files written with the gradient, Brotli or LZMA strategy did not record their strategy, so decompressing failed. Existing files of this kind open again.
+- **Gradient files that opened on one computer only.** The strategy redraws the PNG, and the resulting bytes depend on the installed zlib. New files no longer use it; older ones still open.
+- **Images that changed slightly.** PNG files whose pixels differed by up to two levels passed as lossless. The comparison is now byte for byte.
+- **Undetected damage.** `.air` files had no checksum, so a damaged file could be restored wrongly without an error. New files store the SHA-256 of the original. `StreamingCompressor` now also notices missing windows and checks single windows.
+- A failed compress or decompress no longer overwrites an existing output file.
+- Restoring a file from an older version no longer replaces an existing file with different content.
+- `always_verify=False` no longer skips the check for strategies that can be inexact.
+- `airone --version` and the installed package report the same version.
+- `pytest` finds the `scripts` folder when run as in CI.
+- `pip install .` works: the build backend was invalid, nine packages were left out, and `psutil` was not declared.
+- LSH signatures overflowed on NumPy 2 and lost precision on NumPy 1.
+
+### Changed
+- Brotli 1.2.0 or newer is required, because older versions cannot limit the output.
+- Python 3.9 is now the minimum. Version 3.8 was listed but already failed to import.
+- Files from older versions open with an `IntegrityWarning`, because they have no checksum. Old gradient files get a stronger warning: the restored image may not be identical to the original.
+
+---
+
 ## [1.0.0] - 2026-04-21 — Production Release
 
 ### Added

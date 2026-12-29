@@ -11,7 +11,10 @@ import time
 import brotli
 
 from airone.compressors.base import BaseCompressor, CompressionResult
+from airone.core.verification import collect
 from airone.exceptions import CompressionError, DecompressionError
+
+_SLICE = 1 << 16
 
 
 class BrotliCompressor(BaseCompressor):
@@ -79,3 +82,35 @@ class BrotliCompressor(BaseCompressor):
             raise DecompressionError(
                 f"BrotliCompressor: decompression failed: {exc}"
             ) from exc
+
+    def decompress_limited(
+        self, compressed_data: bytes, metadata: dict, max_output: int
+    ) -> bytes:
+        decoder = brotli.Decompressor()
+        data = memoryview(compressed_data)
+        position = 0
+
+        # In slices, because the decoder copies what it has not read yet on every call
+        def read(room: int) -> bytes:
+            nonlocal position
+            while not decoder.is_finished():
+                chunk = b""
+                if decoder.can_accept_more_data():
+                    chunk = bytes(data[position : position + _SLICE])
+                    position += len(chunk)
+                part = decoder.process(chunk, output_buffer_limit=room)
+                if part or (not chunk and position == len(data)):
+                    return part
+            return b""
+
+        try:
+            restored = collect(read, max_output)
+        except brotli.error as exc:
+            raise DecompressionError(
+                f"BrotliCompressor: decompression failed: {exc}"
+            ) from exc
+        if not decoder.is_finished():
+            raise DecompressionError("BrotliCompressor: the data ends too early")
+        if position < len(data):
+            raise DecompressionError("BrotliCompressor: there is more data after the end")
+        return restored

@@ -6,7 +6,10 @@ Drives the full compression pipeline end-to-end:
 
 from __future__ import annotations
 
-import time
+import os
+import shutil
+import tempfile
+import warnings
 from dataclasses import dataclass
 from typing import Optional
 
@@ -18,9 +21,19 @@ from airone.compressors.procedural.gradient import GradientCompressor
 from airone.compressors.traditional.zstd import ZstdCompressor
 from airone.compressors.semantic.pdf import PDFSemanticCompressor
 from airone.compressors.semantic.json_semantic import SemanticJSONCompressor
+from airone.core import air2
+from airone.core.atomic import atomic_write
 from airone.core.file_format import AirFileFormat
-from airone.core.verification import verify_lossless
-from airone.exceptions import CompressionError, VerificationError
+from airone.core.streaming import StreamingCompressor
+from airone.core.verification import check_size, get_hash, verify_lossless
+from airone.exceptions import (
+    AirOneError,
+    CompressionError,
+    CoreMissingWarning,
+    DecompressionError,
+    IntegrityWarning,
+    VerificationError,
+)
 from airone.strategy.registry import StrategyRegistry
 from airone.strategy.selector import StrategySelector
 
@@ -32,6 +45,12 @@ class AirOneConfig:
     always_verify:             bool  = True
     memory_budget_mb:          int   = 512
     max_threads:              int   = 4
+    # AIR2 files (PDF, ZIP, Office, GZIP, JPEG): "standard", or "small", which
+    # takes much longer to compress
+    mode:                      str   = "standard"
+    # Refuse to restore files that are larger than this many bytes. Holds for damaged
+    # and hostile files too, whatever size they claim
+    max_output:                Optional[int] = None
 
 
 def _build_default_registry() -> StrategyRegistry:
@@ -43,6 +62,70 @@ def _build_default_registry() -> StrategyRegistry:
     registry.register(PDFSemanticCompressor())
     registry.register(SemanticJSONCompressor())
     return registry
+
+
+# Older versions did not store the strategy name for these compressors, but
+# each one leaves its own key in the metadata.
+_STRATEGY_BY_LEGACY_KEY = {
+    "kind":    "procedural_gradient",
+    "quality": "traditional_brotli",
+    "preset":  "traditional_lzma",
+}
+
+
+def _strategy_of(metadata: dict) -> str:
+    """Name of the strategy that must decode a container with this metadata."""
+    name = metadata.get("strategy_name") or metadata.get("strategy")
+    if name:
+        return str(name)
+    for key, legacy_name in _STRATEGY_BY_LEGACY_KEY.items():
+        if key in metadata:
+            return legacy_name
+    return "traditional_zstd"
+
+
+# Redrawing a gradient runs a PNG encoder, and its bytes depend on the zlib
+# build of the machine. A file that is exact here could be unreadable elsewhere,
+# so the strategy only opens files that older versions wrote.
+_READ_ONLY_STRATEGIES = {"procedural_gradient"}
+
+
+def _check_restored(raw_data: bytes, container: dict, strategy_name: str) -> Optional[str]:
+    """
+    Raise if *raw_data* is known to be wrong. Return None if it is proven equal
+    to the original, or else (for files from older versions, which have no
+    hash) the reason why that is unknown.
+    """
+    expected_hash = container["metadata"].get("sha256")
+    same_length = len(raw_data) == container["original_size"]
+
+    if expected_hash is None:
+        if strategy_name == "procedural_gradient" or (
+            strategy_name == "semantic_json" and not same_length
+        ):
+            # Rebuilt from its meaning; older versions accepted small differences
+            return ("It was saved by an older AirOne version that rebuilt this kind of "
+                    "file. The restored file may not be identical to the original.")
+        if same_length:
+            return ("It was saved by an older AirOne version without a checksum. "
+                    "The restored file cannot be verified.")
+    elif same_length and get_hash(raw_data) == expected_hash:
+        return None
+
+    raise DecompressionError(
+        "The restored data does not match the original file. "
+        "The .air file is damaged, so nothing was written."
+    )
+
+
+def _has_other_content(path: str, data: bytes) -> bool:
+    """True if *path* is a non-empty file that differs from *data*."""
+    if not os.path.isfile(path) or os.path.getsize(path) == 0:
+        return False
+    if os.path.getsize(path) != len(data):
+        return True
+    with open(path, "rb") as fh:
+        return fh.read() != data
 
 
 class CompressionOrchestrator:
@@ -67,6 +150,8 @@ class CompressionOrchestrator:
         registry: Optional[StrategyRegistry] = None,
         config:   Optional[AirOneConfig] = None,
     ) -> None:
+        # Whoever passes a registry wants exactly those strategies
+        self._use_air2   = registry is None
         self._registry   = registry or _build_default_registry()
         self._config     = config or AirOneConfig()
         self._analyser   = AnalysisEngine()
@@ -76,11 +161,28 @@ class CompressionOrchestrator:
     # Public API
     # ------------------------------------------------------------------
 
-    def compress_file(self, input_path: str, output_path: str) -> CompressionResult:
+    def compress_file(
+        self,
+        input_path: str,
+        output_path: str,
+        progress: Optional[air2.Progress] = None,
+    ) -> CompressionResult:
         """
         Compress *input_path* → *output_path* (.air).
         Returns the winning :class:`CompressionResult`.
+
+        PDF, ZIP, Office, GZIP and JPEG files become AIR2 files. For these,
+        *progress* is called with the number of bytes that are done and their total.
         """
+        if self._use_air2 and air2.supports(input_path):
+            if air2.is_available():
+                return air2.compress_file(input_path, output_path, self._config.mode, progress)
+            warnings.warn(
+                f"{input_path} could become smaller. {air2.CORE_MISSING}",
+                CoreMissingWarning,
+                stacklevel=3,
+            )
+
         # 1. Analyse
         analysis = self._analyser.analyse(input_path)
 
@@ -95,6 +197,8 @@ class CompressionOrchestrator:
         best_result: Optional[CompressionResult] = None
 
         for candidate in candidates:
+            if candidate.strategy_name in _READ_ONLY_STRATEGIES:
+                continue
             try:
                 # Memory safety check
                 if not self._is_memory_safe(candidate.strategy_name):
@@ -103,8 +207,11 @@ class CompressionOrchestrator:
                 compressor = self._registry.get(candidate.strategy_name)
                 result = compressor.compress(raw_data, analysis)
 
-                # Lossless verification
-                if self._config.always_verify:
+                # Lossless verification. Strategies that rebuild the file from its
+                # meaning can be inexact by design, so those are always checked.
+                if self._config.always_verify or not candidate.strategy_name.startswith(
+                    "traditional_"
+                ):
                     decompressed = compressor.decompress(
                         result.compressed_data, result.metadata
                     )
@@ -129,26 +236,78 @@ class CompressionOrchestrator:
         if best_result is None:
             raise CompressionError(f"All strategies failed for: {input_path}")
 
-        # 5. Write .air file
+        # 5. Write .air file, with what decompress_file needs to open and check it
+        best_result.metadata = {
+            **best_result.metadata,
+            "strategy_name": best_result.strategy_name,
+            "sha256": get_hash(raw_data),
+        }
         AirFileFormat.write(output_path, best_result)
 
         return best_result
 
-    def decompress_file(self, input_path: str, output_path: str) -> int:
+    def decompress_file(
+        self,
+        input_path: str,
+        output_path: str,
+        progress: Optional[air2.Progress] = None,
+    ) -> int:
         """
         Decompress *input_path* (.air) → *output_path*.
         Returns the number of bytes written.
+
+        The content decides how the file is read. *progress* is only used for AIR2 files.
         """
+        with open(input_path, "rb") as src:
+            if not src.seekable():
+                # A pipe can be read only once, but its type has to be known first
+                with tempfile.TemporaryDirectory(prefix="airone-") as folder:
+                    copy = os.path.join(folder, "input.air")
+                    with open(copy, "wb") as fh:
+                        shutil.copyfileobj(src, fh)
+                    return self.decompress_file(copy, output_path, progress)
+            magic = src.read(10)
+            src.seek(0)
+            if magic.startswith(air2.MAGIC):
+                return air2.decompress(src, output_path, self._config.max_output, progress)
+        if magic == StreamingCompressor.MAGIC:
+            return StreamingCompressor().decompress_file(
+                input_path, output_path, max_output=self._config.max_output
+            )
+        return self._decompress_air1(input_path, output_path)
+
+    def _decompress_air1(self, input_path: str, output_path: str) -> int:
         container = AirFileFormat.read(input_path)
-        strategy_name = container["metadata"]["strategy_name"] if "strategy_name" in container["metadata"] else container["metadata"].get("strategy", list(self._registry.list_names())[0])
+        check_size(container["original_size"], self._config.max_output)
+        metadata = container["metadata"]
+        strategy_name = _strategy_of(metadata)
 
-        compressor = self._registry.get(strategy_name)
-        raw_data = compressor.decompress(
-            container["compressed_data"],
-            container["metadata"],
-        )
+        try:
+            compressor = self._registry.get(strategy_name)
+            data = container["compressed_data"]
+            if self._config.max_output is None:
+                raw_data = compressor.decompress(data, metadata)
+            else:
+                raw_data = compressor.decompress_limited(
+                    data, metadata, self._config.max_output
+                )
+        except AirOneError:
+            raise
+        except Exception as exc:
+            raise DecompressionError(
+                f"The .air file is damaged ({strategy_name}: {exc})"
+            ) from exc
 
-        with open(output_path, "wb") as fh:
+        doubt = _check_restored(raw_data, container, strategy_name)
+        if doubt is not None:
+            if _has_other_content(output_path, raw_data):
+                raise DecompressionError(
+                    f"{output_path} already exists and differs from the restored file. "
+                    f"{doubt} Choose another output path to keep both."
+                )
+            warnings.warn(f"{input_path}: {doubt}", IntegrityWarning, stacklevel=4)
+
+        with atomic_write(output_path) as fh:
             fh.write(raw_data)
 
         return len(raw_data)

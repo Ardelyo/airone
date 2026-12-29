@@ -55,10 +55,10 @@ class BenchmarkReport:
     total_time_s: float = 0.0
 
     def best_per_file(self) -> dict[str, BenchmarkRecord]:
-        """Returns the best-ratio record for each file."""
+        """Returns the best-ratio lossless record for each file."""
         best: dict[str, BenchmarkRecord] = {}
         for r in self.records:
-            if r.error:
+            if r.error or not r.lossless_verified:
                 continue
             if r.file_name not in best or r.ratio > best[r.file_name].ratio:
                 best[r.file_name] = r

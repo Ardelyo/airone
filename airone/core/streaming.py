@@ -40,7 +40,8 @@ from typing import BinaryIO, Callable, Iterator, Optional
 
 from airone.compressors.base import CompressionResult
 from airone.compressors.traditional.zstd import ZstdCompressor
-from airone.core.verification import verify_lossless
+from airone.core.atomic import atomic_write
+from airone.core.verification import check_size, get_hash, verify_lossless
 from airone.exceptions import CompressionError, DecompressionError
 
 
@@ -92,7 +93,9 @@ class StreamManifest:
             window_size=data["window_size"],
             window_count=data["window_count"],
         )
-        for wd in data.get("windows", []):
+        if not isinstance(manifest.total_original_size, int):
+            raise ValueError("total_original_size is not a number")
+        for wd in data["windows"]:
             manifest.windows.append(WindowRecord(**wd))
         return manifest
 
@@ -119,6 +122,8 @@ class StreamingCompressor:
         compressor.compress_file("huge.raw", "huge.air")
         compressor.decompress_file("huge.air", "huge_restored.raw")
     """
+
+    MAGIC = b"AIRSTREAM1"
 
     def __init__(
         self,
@@ -187,30 +192,30 @@ class StreamingCompressor:
         input_path:  str,
         output_path: str,
         progress_cb: Optional[ProgressCallback] = None,
+        max_output:  Optional[int] = None,
     ) -> int:
         """
         Decompress streamed .air file → original.
-        Returns bytes written.
+        Returns bytes written. Fails if the original is larger than *max_output*.
         """
         manifest, stream_data = self._unpackage(input_path)
+        check_size(manifest.total_original_size, max_output)
         bytes_written = 0
+        position = 0
 
-        with open(output_path, "wb") as out:
+        with atomic_write(output_path) as out:
             for i, record in enumerate(manifest.windows):
-                window_bytes = stream_data[
-                    record.stream_offset:
-                    record.stream_offset + record.compressed_size
-                ]
-                decompressed = self._codec.decompress(window_bytes, {})
-
-                # Verify window integrity
-                import hashlib
-                checksum = hashlib.sha256(decompressed).hexdigest()
-                if checksum != record.checksum:
-                    raise DecompressionError(
-                        f"Window {i} checksum mismatch. "
-                        f"Stream may be corrupted."
-                    )
+                # What the windows claim is not trusted, only the total that was checked
+                room = manifest.total_original_size - bytes_written
+                # Overlapping windows would make a small file as much work as a huge one
+                if (
+                    record.stream_offset != position
+                    or not isinstance(record.compressed_size, int)
+                    or record.compressed_size < 1
+                ):
+                    raise DecompressionError("The stream is damaged: windows are out of order.")
+                position += record.compressed_size
+                decompressed = self._decompress_window(stream_data, record, room)
 
                 out.write(decompressed)
                 bytes_written += len(decompressed)
@@ -221,6 +226,13 @@ class StreamingCompressor:
                         manifest.window_count,
                         bytes_written / max(manifest.total_original_size, 1),
                     )
+
+            # The window hashes cannot reveal a missing window
+            if (
+                len(manifest.windows) != manifest.window_count
+                or bytes_written != manifest.total_original_size
+            ):
+                raise DecompressionError("The stream is damaged: windows are missing.")
 
         return bytes_written
 
@@ -242,15 +254,38 @@ class StreamingCompressor:
             )
 
         record = manifest.windows[window_index]
-        window_bytes = stream_data[
-            record.stream_offset:
-            record.stream_offset + record.compressed_size
-        ]
-        return self._codec.decompress(window_bytes, {})
+        return self._decompress_window(stream_data, record)
 
     # ------------------------------------------------------------------
     # Internal helpers
     # ------------------------------------------------------------------
+
+    def _decompress_window(
+        self,
+        stream_data: bytes,
+        record:      WindowRecord,
+        max_output:  Optional[int] = None,
+    ) -> bytes:
+        """Decompress one window and check it against its stored hash."""
+        try:
+            window_bytes = stream_data[
+                record.stream_offset:
+                record.stream_offset + record.compressed_size
+            ]
+            if max_output is None:
+                data = self._codec.decompress(window_bytes, {})
+            else:
+                data = self._codec.decompress_limited(window_bytes, {}, max_output)
+        except Exception as exc:
+            raise DecompressionError(
+                f"Window {record.window_index} is damaged: {exc}"
+            ) from exc
+        if get_hash(data) != record.checksum:
+            raise DecompressionError(
+                f"Window {record.window_index} checksum mismatch. "
+                f"Stream may be corrupted."
+            )
+        return data
 
     def _read_windows(self, fh: BinaryIO) -> Iterator[bytes]:
         while True:
@@ -293,8 +328,8 @@ class StreamingCompressor:
         manifest_bytes = manifest.to_json().encode("utf-8")
         manifest_len   = len(manifest_bytes).to_bytes(8, "big")
 
-        with open(output_path, "wb") as out:
-            out.write(b"AIRSTREAM1")       # Magic
+        with atomic_write(output_path) as out:
+            out.write(self.MAGIC)
             out.write(manifest_len)         # 8-byte manifest length
             out.write(manifest_bytes)       # JSON manifest
             out.write(stream_data)          # Compressed windows
@@ -305,15 +340,18 @@ class StreamingCompressor:
         """Parse a streamed .air file into manifest + stream bytes."""
         with open(input_path, "rb") as f:
             magic = f.read(10)
-            if magic != b"AIRSTREAM1":
+            if magic != self.MAGIC:
                 raise DecompressionError(
                     f"Not a streaming .air file: {input_path}"
                 )
             manifest_len   = int.from_bytes(f.read(8), "big")
-            manifest_bytes = f.read(manifest_len)
-            stream_data    = f.read()
+            content        = f.read()
 
-        manifest = StreamManifest.from_json(
-            manifest_bytes.decode("utf-8")
-        )
+        stream_data = content[manifest_len:]
+        try:
+            manifest = StreamManifest.from_json(
+                content[:manifest_len].decode("utf-8")
+            )
+        except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+            raise DecompressionError("The stream manifest is damaged.") from exc
         return manifest, stream_data

@@ -2,8 +2,8 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" />
-  <img src="https://img.shields.io/badge/tests-146%20passing-brightgreen.svg" />
-  <img src="https://img.shields.io/badge/python-3.8%2B-blue.svg" />
+  <img src="https://img.shields.io/badge/tests-273%20passing-brightgreen.svg" />
+  <img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" />
   <img src="https://img.shields.io/badge/license-MIT-green.svg" />
   <img src="https://img.shields.io/badge/lossless-100%25-brightgreen.svg" />
   <img src="https://img.shields.io/badge/report-Technical%20PDF-orange.svg" />
@@ -30,7 +30,26 @@
 | Similar files (delta) | DeltaEncoder | **11.95×** (91.6% savings) | 130ms |
 | 10MB stream (4MB window) | StreamingCompressor | **10.18×** | 7.3s |
 
-> **All results verified lossless. 141 tests passing.**
+> **All results verified lossless. 273 tests passing.**
+
+### PDF, ZIP, Office, GZIP and JPEG files (AIR2)
+
+These files are compressed inside, so ZIP or ZSTD cannot make them much smaller. AirOne takes the inner compression apart, stores the content with a stronger codec, and rebuilds the original bit for bit when the file is opened.
+
+Size after compression, as a share of the original (190 public files, 195 MB, all restored bit for bit):
+
+| Files | AirOne before | `standard` | `small` |
+|---|---:|---:|---:|
+| PDF (69) | 80.8% | 68.2% | 64.1% |
+| DOCX (25) | 81.6% | 66.7% | 61.6% |
+| PPTX (25) | 86.0% | 65.8% | 62.6% |
+| XLSX (25) | 88.2% | 59.0% | 49.4% |
+| ZIP, JAR, WHL (14) | 94.3% | 59.5% | 53.3% |
+| JPEG (25) | 98.0% | 81.5% | 81.5% |
+| GZIP (6) | 99.5% | 92.5% | 86.1% |
+| **All (190, with one PNG)** | **87.4%** | **65.9%** | **61.1%** |
+
+On 4 cores, `standard` compressed 5.2 MB/s and `small` 1.8 MB/s; both opened at about 20 MB/s. That is slower than unzip, so AIR2 saves time only when the connection is slow. With `standard`, seven of the 190 files were up to 2% larger than before. Results per file: [stage1_measurements.tsv](docs/research/air2/data/stage1_measurements.tsv). The format is described in [air2.md](docs/format/air2.md).
 
 ---
 
@@ -42,7 +61,7 @@ AirOne v1.0
 ├── Strategy Engine         Auto-selects best codec per file type
 ├── Compression Layer
 │   ├── Traditional         ZSTD / Brotli / LZMA
-│   ├── Procedural          Gradient-aware image compressor
+│   ├── Procedural          Gradient-aware image compressor (opens older files only)
 │   ├── Semantic            PDF decomposer, Office (DOCX/XLSX/PPTX) compressor
 │   └── Neural              ONNX runtime inference + PyTorch trainer
 ├── Collection Engine
@@ -52,6 +71,7 @@ AirOne v1.0
 ├── Core
 │   ├── Streaming           Window-based O(1) memory compression for huge files
 │   ├── File Format         .air container (msgpack header + zstd body)
+│   ├── AIR2                PDF, ZIP, Office, GZIP, JPEG — Rust core in core/
 │   └── Verification        Lossless round-trip checking
 └── CLI                     click-based command line interface
 ```
@@ -60,16 +80,29 @@ AirOne v1.0
 
 ## Installation
 
+Requires Python 3.9 or newer. AirOne is not on PyPI, so install it from source:
+
 ```bash
+git clone https://github.com/Ardelyo/airone
+cd airone
+
 # Core dependencies only
-pip install airone
+pip install .
 
 # With ML/neural codec support
-pip install airone[ml]
+pip install ".[ml]"
 
 # Development environment
-pip install airone[dev]
+pip install -e ".[dev]"
 ```
+
+The AIR2 format for PDF, ZIP, Office, GZIP and JPEG files needs the Rust core. Download the wheel for your system from [Releases](https://github.com/Ardelyo/airone/releases) and install it with `pip install <file>.whl`. If there is no release yet, build it with [Rust](https://rustup.rs) 1.99.1 or newer:
+
+```bash
+pip install ./core
+```
+
+Without the core, AirOne still compresses these files the old way and tells you so. It cannot open AIR2 files then.
 
 ---
 
@@ -79,16 +112,20 @@ pip install airone[dev]
 
 ```bash
 # Compress a file
-airone compress document.pdf document.pdf.air
+airone compress document.pdf -o document.pdf.air
+
+# Smaller, but takes several times longer to compress (PDF, ZIP, Office, GZIP, JPEG)
+airone compress slides.pptx --mode small
 
 # Decompress
-airone decompress document.pdf.air restored.pdf
+airone decompress document.pdf.air -o restored.pdf
+
+# A file from a stranger: refuse it if the original is larger than 1 GB
+# (also refuses some JSON files, and images and PDFs from older versions)
+airone decompress unknown.zip.air --max-output 1000000000
 
 # Analyse without compressing
-airone analyse large_collection/
-
-# Benchmark strategies on a file
-airone benchmark report.pdf --strategies zstd,brotli,lzma
+airone analyze document.pdf
 ```
 
 ### Python API
@@ -143,6 +180,9 @@ pytest tests/ --cov=airone --cov-report=html
 
 # Just one module
 pytest tests/test_lsh_similarity.py -v
+
+# The Rust core
+cd core && cargo test --release
 ```
 
 ---
@@ -174,7 +214,8 @@ airone/
 │   ├── core/                   # Streaming, file format, verification
 │   ├── orchestrator/           # Pipeline orchestrator
 │   └── strategy/               # Strategy registry & selector
-├── tests/                      # 141 tests across all modules
+├── core/                       # Rust core for the AIR2 format
+├── tests/                      # 273 tests across all modules
 ├── scripts/                    # Benchmark & utility scripts
 ├── results/                    # Benchmark output (JSON, CSV)
 ├── examples/                   # Usage examples
@@ -207,7 +248,7 @@ airone/
   <img src="assets/bench_compression_ratios.png" alt="Compression Ratios" width="90%" />
 </p>
 
-> **Note:** The Procedural Gradient strategy achieves 640× compression by storing parametric parameters (start color, end color, size) instead of raw pixel data.
+> **Correction:** The 640× shown for the Procedural Gradient strategy could not be reproduced. On `gradient_4096.png` it measured 85× for the whole `.air` file, and the restored image differed by one colour level. AirOne no longer uses this strategy for new files, because the redrawn PNG can also differ between computers. The same image now shrinks 58× with ZSTD and comes back byte for byte.
 
 ---
 
@@ -217,7 +258,7 @@ airone/
   <img src="assets/bench_speed_scatter.png" alt="Speed vs Ratio Scatter" width="90%" />
 </p>
 
-> ZSTD-19 sits in the sweet spot — high ratio with reasonable speed. Procedural strategy dominates both axes for gradients.
+> ZSTD-19 sits in the sweet spot — high ratio with reasonable speed.
 
 ---
 
@@ -254,7 +295,8 @@ airone/
 AirOne 1.0 incorporates production-grade safety features:
 - **Memory Budgeting**: Integrated `psutil` checks prevent OOM during heavy LZMA/Neural operations.
 - **LSH Deduplication**: $O(n)$ collection analysis at 50+ files/sec.
-- **Lossless Verification**: Every compression cycle is verified by an internal decompress-and-compare loop.
+- **Lossless Verification**: Every compression cycle is verified by an internal decompress-and-compare loop, byte for byte.
+- **Checksums**: Every new `.air` file stores the SHA-256 of the original (streaming files: of each window). A damaged file is refused instead of restored wrongly. Files from older versions still open, with a warning that they cannot be verified.
 
 ---
 

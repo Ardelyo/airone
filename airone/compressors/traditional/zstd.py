@@ -1,5 +1,6 @@
 import zstandard as zstd
 from ..base import BaseCompressor, CompressionResult
+from airone.core.verification import collect
 import time
 
 class ZstdCompressor(BaseCompressor):
@@ -37,3 +38,10 @@ class ZstdCompressor(BaseCompressor):
     def decompress(self, compressed_data: bytes, metadata: dict) -> bytes:
         decompressor = zstd.ZstdDecompressor()
         return decompressor.decompress(compressed_data)
+
+    def decompress_limited(
+        self, compressed_data: bytes, metadata: dict, max_output: int
+    ) -> bytes:
+        # The size that the data itself announces is not trusted
+        with zstd.ZstdDecompressor().stream_reader(compressed_data) as reader:
+            return collect(reader.read, max_output)

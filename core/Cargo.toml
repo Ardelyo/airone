@@ -1,0 +1,35 @@
+[package]
+name = "airone-core"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+description = "Reads and writes AIR2 files for AirOne"
+license = "MIT"
+readme = "README.md"
+publish = false
+
+[lib]
+name = "airone_core"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+python = ["dep:pyo3"]
+
+[dependencies]
+adler2 = "2"
+crc32fast = "1"
+flate2 = "1"
+lepton_jpeg = { path = "vendor/lepton_jpeg" }
+preflate-rs = { path = "vendor/preflate-rs" }
+pyo3 = { version = "0.30", features = ["abi3-py39"], optional = true }
+rayon = "1"
+sha2 = "0.10"
+twox-hash = { version = "2", default-features = false, features = ["xxhash64"] }
+zstd = "0.13"
+
+# A wrapped length must never reach memory allocation: fail instead.
+[profile.release]
+overflow-checks = true
+
+[profile.dev]
+opt-level = 2

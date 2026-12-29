@@ -2,8 +2,7 @@
 AirOne Neural Codec Trainer - Phase 4
 
 Trains encoder/decoder pairs and exports them to ONNX format.
-Requires: pip install airone[train]
-    torch, torchvision, onnx
+Requires: pip install torch torchvision onnx
 
 The training pipeline:
     1. Load domain-specific image dataset
@@ -96,7 +95,7 @@ def _build_encoder(config: TrainingConfig):
     except ImportError as exc:
         raise ImportError(
             "PyTorch required for training. "
-            "Install with: pip install airone[train]"
+            "Install with: pip install torch torchvision"
         ) from exc
 
     channels = [3] + config.encoder_channels
@@ -134,7 +133,7 @@ def _build_decoder(config: TrainingConfig):
     except ImportError as exc:
         raise ImportError(
             "PyTorch required for training. "
-            "Install with: pip install airone[train]"
+            "Install with: pip install torch torchvision"
         ) from exc
 
     class Decoder(nn.Module):
@@ -273,7 +272,7 @@ class NeuralCodecTrainer:
         except ImportError as exc:
             raise ImportError(
                 "PyTorch required for training. "
-                "pip install airone[train]"
+                "Install with: pip install torch torchvision"
             ) from exc
 
         device = self._resolve_device(config.device)
@@ -429,7 +428,7 @@ class NeuralCodecTrainer:
             import onnx
         except ImportError as exc:
             raise ImportError(
-                "onnx required for export. pip install airone[train]"
+                "onnx required for export. Install with: pip install onnx"
             ) from exc
 
         H, W = config.image_size

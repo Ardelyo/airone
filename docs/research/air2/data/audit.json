@@ -1,0 +1,203 @@
+[
+ {
+  "part": "numbers",
+  "overall": "Most of the report's numbers survive recomputation. Several conclusions drawn from them do not, mainly in the speed section.\n\n**Confirmed from the raw jsonl**\n- All headline ratios, and all of the per-type table except two cells in the ZIP row.\n- Every delta row, the speed table, and the break-even figures of 12, 55 and 66 Mbps under the stated formulas.\n- 41 of 60 PDFs, the best and worst PDF at 21% and 99%, the 1.8% recipe figure (1.757%), and +4 bytes as the prototype's worst case.\n- The Attention and Django byte examples.\n\n**Confirmed by re-running**\n- 190 of 190 files round-trip in two separate processes with `cmp`.\n- Frame costs of +9.9%, +3.9% and +1.6% (36 files, zstd-12).\n- Dictionary figures: DOCX 51.6% to 35.8%, XLSX 60.7% to 45.0%.\n- The Python-only option: 0% of Office bytes, 32% of web PDF bytes, 100% of wheels and JARs.\n\n**Repo claims: all hold**\n- `psutil` is undeclared, and hiding it makes compression end in \"All strategies failed\".\n- The Office compressor is unregistered, and 0 of 12 files came back identical.\n- PDF decompress returns msgpack.\n- Tests give 144 passed and 4 failed. The one traceback I read in full is an `OverflowError` in `airone/collection/lsh.py:81`, where a 64-bit shingle hash is multiplied into an int64 array. The report does not state any cause.\n\n**Spike and license**\n- preflate-rs is Apache-2.0.\n- The spike source, Cargo files and data match the scratch copies.\n- The build behind the 8.0 to 10.4 MB/s figure is not in the repo.\n\n**Fix first**\n1. The \"verify once at the end\" speed-up. The measured build does no verification at all.\n2. The claim that deltas win on much faster connections. The receiver must first unwrap its old file.\n3. The claim that JPEG scans are the weak case for PDFs.\n4. The integrity and +4 byte claims, because stored-as-is files carry no hash.\n5. Break-even figures that compare against sending the raw file, not against ZIP.\n\nMy timings were taken on a shared, loaded machine, so treat them as relative rather than absolute.",
+  "issues": [
+   {
+    "severity": "wrong",
+    "where": "Section 'Soal lebih cepat dari ZIP', speed-up item 2: 'Verifikasi sekali di akhir, bukan dua kali per aliran. Terukur: membungkus naik dari 8,0 ke 10,4 MB/s pada 25 file besar.'",
+    "problem": "The faster figure comes from a build with per-stream verification switched off and no final verification added. It measures 'no verification', not 'verify once at the end'. Adding one final rebuild removes the gain. Two further errors: the prototype verifies each stream once, not twice, and the fast build also changed the zstd level in worth() from 6 to 1, so two changes are mixed together.",
+    "evidence": "airx/src_fast/main.rs differs from the spike only in verify_compression = env NOV unset, and in zstd::bulk::compress(p,1) instead of (p,6). pack() never calls unpack(). preflate-rs 0.7.6 stream_processor.rs runs its validator once per decompress() call. Exact rebuild on the 25 largest files in b3.jsonl is 24.8 MB/s, so 1/(1/10.4 + 1/24.8) = 7.3 MB/s, below the 8.0 baseline. My re-run on a loaded machine gave base 5.9-6.0, new build with verification 5.8-6.0, without verification 7.4-7.8 MB/s.",
+    "fix": "Say that turning verification off raises packing from 8.0 to 10.4 MB/s, and that one full check at the end is estimated to bring it back to about 7.3 MB/s, so there is no net gain unless the final check overlaps with packing. Remove 'dua kali per aliran'."
+   },
+   {
+    "severity": "wrong",
+    "where": "Speed section, sentence after the break-even table: 'Update versi yang hanya butuh 1–10% byte akan menang di koneksi yang jauh lebih cepat.'",
+    "problem": "This ignores that the receiver must first unwrap its old file before applying the delta, and unwrapping is slower than rebuilding. Unless the receiver keeps the unwrapped old version, the break-even is about the same as or lower than the 66 Mbps already quoted. Even with a cache, the corpus-average rebuild speed caps it at about 166 Mbps, roughly 2.5 times.",
+    "evidence": "Measured with the prebuilt binary (dump the old file, then unpack the new one). Django 5.0 to 5.0.1: unwrap 0.62 s plus rebuild 0.20 s, break-even about 79 Mbps, against about 188 Mbps for the same file prepacked in full. Django 5.0.1 to 5.1: 73 against 177. Attention v6 to v7: 16 against 46. BERT v1 to v2: 57 against 138. Upper bound with a cache: 20.7 MB/s x 8 = 166 Mbps.",
+    "fix": "State that a delta mainly saves bytes or data quota. A time advantage at higher speeds holds only if the receiver stores the unwrapped old version. Otherwise the break-even is roughly 15-80 Mbps in these examples."
+   },
+   {
+    "severity": "wrong",
+    "where": "After the per-type table: 'PDF hasil scan berisi JPEG adalah kasus lemahnya.'",
+    "problem": "The data shows the opposite. JPEG-heavy PDFs that Lepton can handle shrink more than the rest. The weak files are encrypted, use JPEG 2000, JBIG2 or CCITT images, or contain 4-component JPEGs that the prototype skipped.",
+    "evidence": "b19.jsonl: the 7 web PDFs with more than 60% recompressed JPEG bytes total 68.5% of original, against 76.5% for the other 53. Of the 10 worst PDFs, 9 have 0% recompressed JPEG and one has 18%. The worst, 0000120.pdf at 99.3%, has /Encrypt and JPXDecode. 0000337 has JPX, JBIG2 and CCITT. 0000932 and 0000633 are CCITT. 0000225 is 93% DCT data, but its JPEGs have 4 components and none were recompressed.",
+    "fix": "Replace with: the weak cases are encrypted PDFs, PDFs with JPEG 2000, JBIG2 or CCITT images, and 4-component (CMYK-type) JPEGs that the prototype does not yet handle."
+   },
+   {
+    "severity": "misleading",
+    "where": "Security section 'SHA-256 wajib dicek. Dari 200 percobaan membalik satu bit pada satu file, prototipe tidak pernah menghasilkan file salah secara diam-diam', and property 5 'Kasus terburuk di prototipe: +4 byte'",
+    "problem": "The prototype's stored-as-is path (AIR0) writes only a 4-byte magic and no hash, so corruption there is silent. The +4 byte figure comes from exactly that unprotected path. The proposed AIR2 header stores a SHA-256 plus size and index, so its real worst case will be larger than +4 bytes. The two claims cannot both hold for the same files.",
+    "evidence": "main.rs: pack() writes b\"AIR0\" plus the raw data, and unpack() returns a[4..] with no check. I flipped one bit 100 times on corpus/pdf_web/0000853.pdf packed at level 3 (AIR0): 100 of 100 returned a wrong file with no error. On a normal AIRX file (0015-docx.docx), 100 of 100 were rejected. The fast mode stores 8 of the 190 files as AIR0.",
+    "fix": "Say the bit-flip test covers the recompressed path only and that the store path currently has no hash. State that AIR2's worst case will be the header size, at least 32 bytes for SHA-256 plus index fields, and not +4."
+   },
+   {
+    "severity": "misleading",
+    "where": "Section 'Soal lebih cepat dari ZIP', break-even table 'AIR2 menang kalau koneksi di bawah' (12 / 55 / 66 Mbps)",
+    "problem": "The formulas compare AIR2 with sending the original file uncompressed, but the section asks whether it is faster than ZIP and the table never names the opponent. Against ZIP-9 the thresholds are lower.",
+    "evidence": "(1-q)/(1/pack+1/expand)*8 uses q=1 for the competitor. Using ZIP-9 at 89.44% with zip9_t from base.jsonl (about 35 MB/s) and inflate at 368 MB/s: sequential fast is about 8.8 instead of 11.8 Mbps, streamed fast about 49 instead of 55, prepacked balanced about 51 instead of 66.",
+    "fix": "Label the table 'dibanding mengirim file asli tanpa kompresi' and add a ZIP-9 column with about 9, 49 and 51 Mbps."
+   },
+   {
+    "severity": "misleading",
+    "where": "Headline table ('190 file nyata ... 71,7% / 60,5% / 57,4%')",
+    "problem": "The totals are weighted by bytes and include near-identical versions of the same file: 7 versions of the Attention paper, 2 of BERT, 3 Django wheels and 3 requests wheels. These compress unusually well and pull the headline down. The report does not say so near the headline.",
+    "evidence": "Keeping only the newest version of each leaves 179 files (165.1 MB, 15% of bytes removed) and gives 76.2% fast, 64.9% balanced and 61.6% archive. Dropping the arXiv and zip_versions folders entirely gives 66.7% balanced.",
+    "fix": "Report the deduplicated totals (76.2 / 64.9 / 61.6%), or add a note that 11 files are older versions of others in the set and that the balanced figure is about 65% without them."
+   },
+   {
+    "severity": "misleading",
+    "where": "'Ukuran frame yang disarankan 1 MB. Ongkosnya +3,9%', read together with the headline ratios and the AIR2 diagram showing ±1 MB frames",
+    "problem": "All reported AIR2 ratios come from a prototype that compresses each stream whole, so the proposed format with 1 MB frames would be larger than shown. The frame cost was measured differently from the headline modes, and this is not disclosed.",
+    "evidence": "main.rs comp() makes one zstd or xz blob per stream. frame.py uses 36 files over 1 MB at zstd level 12 on the concatenated dump. Re-running it reproduced +9.9 / +5.9 / +3.9 / +1.6%. Applying +3.9% to 60.5% gives about 63%.",
+    "fix": "State beside the headline that the ratios exclude framing, and that 1 MB frames would bring the balanced mode to roughly 63%. Mention that the cost was measured at zstd-12 on 36 large files."
+   },
+   {
+    "severity": "misleading",
+    "where": "'PerLIC-S ... 8,4% lebih kecil daripada JPEG XL dengan kecepatan dekode setara di CPU'",
+    "problem": "The report drops the conditions recorded in literature.json. Speed parity holds only with 8 threads on an AVX-512 VNNI server CPU, and the 8.4% ratio needs a GPU for encoding.",
+    "evidence": "literature.json verdict F14: 'speed parity needs 8 threads and AVX-512 VNNI (it is slower than JPEG XL with one thread...)', 1.42x slower on an M4 Pro, 2.15 s per image encoding on an H20 GPU, and only 3.5% smaller with the one-thread CPU encoder. Only 8-bit RGB was tested.",
+    "fix": "Add: 'setara hanya di CPU server 8 thread dengan AVX-512; 1,42× lebih lambat di Apple M4 Pro; rasio 8,4% butuh GPU saat encoding (3,5% dengan encoder CPU)'."
+   },
+   {
+    "severity": "misleading",
+    "where": "Speed-up item 1 (token replay, preflate-rs #83) and recommendation A",
+    "problem": "The report quotes only the speed result from this source. The same source found that preflate-rs, the proposed core, failed to encode 5 of 20 APKs, used about 270 MiB of memory against 35 MiB, and saved less overall than token replay across the 15 APKs.",
+    "evidence": "literature.json corrected claim: 'restored 15 of 20 APKs byte-exactly and failed to encode the other 5 ... about 270 MiB peak memory ... less over the 15 (3.94% vs 8.61%)'. The 3x median is derived from the linked three-way.md results, not stated in issue #83.",
+    "fix": "Add the 5 of 20 encoding failures and the memory figure as a known risk of option A, note 3.94% against 8.61% savings, and say the 3x median is our own derivation."
+   },
+   {
+    "severity": "minor",
+    "where": "'Dengan aritmetika biasa, file yang dikompres di satu MacBook tidak ada yang bisa dibuka di MacBook lain (arXiv 2612.14170)'",
+    "problem": "The corrected claim says the two laptops also ran different llama-cpp-python and Metal versions, so hardware is not the only cause. The report presents it as a general cross-laptop result.",
+    "evidence": "literature.json verdict F4 (corrected): M4 Pro with 0.3.16 and Metal 4 against M2 Pro with 0.2.88 and Metal 3; 'broader than the evidence: one device pair, with different library and Metal versions'.",
+    "fix": "Add 'satu pasang perangkat, dengan versi pustaka dan Metal yang juga berbeda'."
+   },
+   {
+    "severity": "minor",
+    "where": "Per-type table, row 'ZIP: wheel dan JAR', columns xz-9 (94,8%) and AIR2 arsip (49,5%)",
+    "problem": "Both cells are off by 0.1 point.",
+    "evidence": "zip_versions + zip_wheels, 14 files, 59.69 MB: xz9 = 94.73%, b100 airx = 49.45% (49.4464).",
+    "fix": "Change to 94,7% and 49,4%."
+   },
+   {
+    "severity": "minor",
+    "where": "Keterbatasan: 'Ukuran file di sampel dibatasi sampai 8 MB (Office 4 MB)'",
+    "problem": "The cap does not apply to the wheel and JAR files, which go up to 13 MB.",
+    "evidence": "pandas-2.2.2 wheel is 13,031,332 bytes. All three Django wheels also exceed 8 MB (8.14 to 8.25 MB).",
+    "fix": "Write 'PDF, JPEG, PNG, GZIP sampai 8 MB, Office 4 MB, wheel/JAR sampai 13 MB'."
+   },
+   {
+    "severity": "minor",
+    "where": "Pilihan cara membangun, option B: '0% aliran Office berhasil dibangun ulang. PDF web hanya 32% dari byte. Wheel dan JAR 100%'",
+    "problem": "The figures reproduce, but the arXiv PDF result, which is more favourable to option B, is left out. The test also sampled at most 40 streams per file, which is not disclosed.",
+    "evidence": "Re-running pyonly.py: arxiv_versions 77% of streams and 60% of bytes exact; pdf_web 46% of streams and 32% of bytes; nap_* 0%; zip_wheels 100%. The code uses S[:40].",
+    "fix": "Add 'PDF arXiv 60% dari byte' and note the limit of 40 streams per file."
+   },
+   {
+    "severity": "minor",
+    "where": "docs/research/air2/data and spike/, as support for several quoted measurements",
+    "problem": "Some quoted measurements have no raw data in the repo: 8.0 to 10.4 MB/s, the 200 bit flips, frame costs, dictionary results and the pure-Python results. The modified build behind the 8.0 to 10.4 figure and the bit-flip script are not in spike/ either.",
+    "evidence": "data/ holds only air1, b3, b19, b100, base, delta and literature.json. src_fast/main.rs exists only in the scratchpad. spike/scripts has no bit-flip script.",
+    "fix": "Add the missing outputs, the bit-flip script and the src_fast patch, or say in the method section which figures came from one-off runs."
+   },
+   {
+    "severity": "minor",
+    "where": "Delta table and 'Bukti lossless'",
+    "problem": "The delta sizes were never turned into a patch that was applied and compared with the target. Only compressed size was measured, so the 190/190 lossless evidence does not cover the delta scenarios.",
+    "evidence": "delta.py patch() returns len(compress(b)) with the old dump as a raw dictionary. No decompression, rebuild or cmp step exists.",
+    "fix": "Add a line saying the delta figures are measured sizes only and that applying a delta end to end has not been tested."
+   }
+  ]
+ },
+ {
+  "part": "design",
+  "overall": "The core size result is genuine. In the spike, the decoder takes only the .air bytes, the SHA-256 is asserted, `ok` compares the output with the original, and all 190 files are true at every level. The general-purpose baselines (zip9, zstd-19, xz-9) run at full strength and the ZIP +120 bytes is negligible. My independent re-encode of the dumps gave matching whole-stream sizes. The two weak areas are the sharing half and the format spec. (1) The delta table was made with zstd patch-from, where the sender holds the old file. The format's \"receiver-aware\" property is hash exchange over 1 MB frames. On 4 version pairs I tested, that gave no dedup hits at all. (2) The dramatic Office delta rows come mostly from switching encoder between versions. With the same encoder on both sides, plain delta already gives 0.3% and 1.0% on two of the three files. (3) The headline 57-60% is for unframed streams, not the framed format being proposed. (4) No existing recompressor was benchmarked, so the case for a new format, as opposed to a new pipeline, is unproven. (5) Large files, which are the user's main goal, do poorly on one long DEFLATE stream. preflate and Lepton use integer arithmetic on the reconstruction path as far as my source search shows, so I found no determinism defect. Cross-architecture operation is still untested, as the report says. I did not get a measured precomp comparison: I cloned it, but the permission system blocked building it and I did not work around that. The framing test covers 186 of 190 files because I stopped it before the last 4. I changed nothing under /home/user/airone. Scratch output is in redteam.",
+  "issues": [
+   {
+    "severity": "wrong",
+    "where": "README 'Arti 1' delta table vs format property 3 'Sadar penerima' and 1 MB frames (spike/scripts/delta.py, data/delta.jsonl)",
+    "problem": "The table's numbers do not come from the mechanism the format proposes. They are `unw_patch`, i.e. zstd patch-from, where the SENDER must hold the receiver's exact old file. Property 3 says the receiver lists hashes and the sender sends the rest. delta.jsonl measured hash dedup too, and it is far worse, but the README never shows it. With the proposed 1 MB frames, hash dedup gives nothing. Hash exchange also needs a two-way channel, so it is a protocol, not a property of an .air file sent by chat or email.",
+    "evidence": "delta.jsonl, patch vs hash dedup with 8K chunks (1K chunks): Django 5.0->5.0.1 0.4% vs 6.0% (5.1%); Django 5.1 5.1% vs 25.1% (16.8%); BERT 23.4% vs 42.3% (32.1%); PPTX 34.3% vs 54.6% (41.7%); Attention v6->v7 1.0% vs 5.5% (4.2%). My test, fixed 1 MB frames cut over the unwrapped dump: Django 5.0->5.0.1 had 23 of 23 frames missing (send 47.7%), Attention v6->v7 23 of 23 (30.0%), DOCX 2 of 2 (78.2%), BERT 3 of 3 (54.2%).",
+    "fix": "Label the table 'pengirim punya versi lama (patch)'. Add the hash-dedup column from delta.jsonl. Split property 3 into (a) a patch against a named base file and (b) dedup over content-defined chunks of about 1-8 KB, separate from the 1 MB compression frames. State that (b) needs an online handshake."
+   },
+   {
+    "severity": "misleading",
+    "where": "README delta table, DOCX and PPTX rows and their footnote (spike/scripts/edit.py)",
+    "problem": "The three Office rows mainly measure an encoder switch, not a one-sentence edit. The old file was written by Office and the 'edited' file was fully rewritten with Python zlib, so every untouched stream changed. When both versions come from the same encoder, which is the usual case of saving again in the same app, plain delta on the raw file is already tiny for two of the three files. The footnote discloses the rewrite but not that it creates almost the whole gap.",
+    "evidence": "I rewrote the original with the same zipfile/zlib, then made the same edit and ran the same patch function. PPTX 0001: raw 73.8% -> 0.3% (unwrapped 0.2%). DOCX 0002: raw 85.7% -> 1.0% (unwrapped 0.0%). DOCX 0011: raw 98.6% -> 76.0% (unwrapped 0.2%), so unwrapping still wins clearly when the edited XML is most of the file.",
+    "fix": "Add the same-encoder rows beside the current ones and say the current rows are the 'saved by a different app' case. Ideally replace them with real Word or PowerPoint save pairs. The Django and arXiv rows are the honest headline."
+   },
+   {
+    "severity": "wrong",
+    "where": "README 'SHA-256 wajib dicek' bullet and property 5 '+4 byte' (spike/src/main.rs pack/unpack, AIR0 branch)",
+    "problem": "The claim that the prototype never silently produces a wrong file holds only for the one compressed file tested. Files stored as-is use the AIR0 path, which has no hash: `unpack` returns `a[4..]` unchecked. The '+4 byte' worst case is reached only because the hash was dropped, so it conflicts with the mandatory SHA-256 rule.",
+    "evidence": "I packed corpus/gov_gz/000579.gz at level 3 (magic AIR0), flipped one bit in the middle and unpacked it. Exit code was 0 and the output differed from the original at byte 87673. In the data, 8 of 190 files are AIR0 in fast mode and 1 of 190 in the other two modes.",
+    "fix": "Say the bit-flip test covers the compressed path only and that the stored path currently has no check. Restate worst-case growth as header + SHA-256 + index (at least 36 bytes with the prototype's header, more with an index)."
+   },
+   {
+    "severity": "misleading",
+    "where": "README headline table and per-type table vs 'Usulan format' (frame zstd 1 MB)",
+    "problem": "The 71.7/60.5/57.4% figures are for whole, unframed streams with a 128 MB window. The proposed format uses independent 1 MB zstd frames, so none of the headline rows describe it. The 57.4% 'arsip' row uses xz, which the diagram has no place for. The cost of framing appears only as a remark near the end and was measured at zstd-12 on 36 files, cutting across lanes.",
+    "evidence": "I re-encoded each lane at zstd-19 with and without 1 MB frames on 186 of 190 files: 61.2% whole vs 64.0% framed, about +4.6% size rather than +3.9%. That puts 'seimbang' near 63%. Per type: PPTX 61.3 -> 65.8, versioned wheels 43.0 -> 47.9, other wheels/JARs 58.7 -> 62.6, web PDF 75.8 -> 77.4. Lanes were compared without header or index overhead.",
+    "fix": "Add a row or note at the headline: 'dengan frame 1 MB sesuai usulan: sekitar 63%'. Mark the xz row as an upper bound that is not part of the proposed layout, or add xz as a codec with its own framing."
+   },
+   {
+    "severity": "misleading",
+    "where": "README opening promise and 'Batas'; user goal 'file besar menjadi kecil'",
+    "problem": "The user's main goal is large files, but the corpus stops at 8 MB and the README only says large files are 'belum teruji'. A cheap test shows real trouble with one long DEFLATE stream. Both directions run on about one core, and a stream that inflates past the prototype's 256 MB limit gets almost no benefit, silently. Speeds in the table are averages helped by parallel work across many small streams. The whole file is held in memory.",
+    "evidence": "26.5 MB gzip (120 MB plaintext, built from wheel contents): size 85.8%, pack about 2 MB/s, exact restore 4.1 s (about 6.5 MB/s) vs `gzip -dc` 0.77 s, peak about 518 MB RAM. 88.7 MB gzip (300 MB plaintext): output 88,691,523 of 88,693,296 bytes, so no useful saving. Timings were taken while my framing job used other cores.",
+    "fix": "State the large-file result next to the speed table. Make chunked processing of a single long stream a phase 1 requirement (preflate-rs has streaming processors), and set a memory cap and a minimum speed for files over 100 MB before committing to the format."
+   },
+   {
+    "severity": "misleading",
+    "where": "README 'Titik impas' row 'Sekali kirim, tahap berjalan bersamaan: ±55 Mbps' vs the format layout",
+    "problem": "The 55 Mbps break-even assumes pack, send and restore overlap, but the proposed layout prevents that. The header carries the SHA-256 of the whole file, so nothing can be sent before the file is fully read. The only index is at the end, so the receiver cannot locate or validate anything until the last byte. The recipe lane comes last, so exact rebuild cannot start earlier either. As specified, the one-shot case is the sequential one.",
+    "evidence": "12 Mbps follows from 0.283 / (1/6.8 + 1/21.9) MB/s, about 11.7 Mbps. 55 Mbps is just the 6.8 MB/s pack speed, which needs full overlap. The diagram places Kepala first, Jalur 6 (resep) after the data lanes, and Indeks last as 'satu-satunya sumber kebenaran'.",
+    "fix": "Either drop the 55 Mbps row and quote ±12 Mbps, or define a streaming layout: per-frame self-describing headers, recipe placed beside its data, hash and index as a trailer that is checked against the frames."
+   },
+   {
+    "severity": "misleading",
+    "where": "README 'Seberapa baru?' and options table A/B/C",
+    "problem": "No existing recompressor was measured, so readers will credit AIR2 for a gain that precomp-style tools already target. The team's own literature data has precomp and PZA benchmarks on ZIP-family files, and the scratchpad holds the README of PDA, an MIT project with the same goal for PDF, Office and EPUB (early stage, not compressing yet). PZA and PDA are not mentioned. The options table also omits the obvious alternative: use an existing recompression container or tool and build only the delta and viewer on top.",
+    "evidence": "literature.json facet 0: precomp + LZMA2 takes silesia.zip to 69.7% while 7-Zip Ultra stays at 99.7%; precomp 39.33% vs xz 44.10% on 56 zip-family files, 26.11% vs 79.41% on gzip. 7-Zip solid is not a substitute, since it does not undo DEFLATE. I could not run precomp on this corpus because building it was blocked by the permission system.",
+    "fix": "Add a precomp + LZMA2 row on the same 190 files, and name PZA and PDA. Add option D, 'pakai wadah yang sudah ada'. Justify the new format by delta, view mode and safety, not by size, unless the precomp row shows otherwise."
+   },
+   {
+    "severity": "misleading",
+    "where": "README property 2 'Dua cara buka' and the security rules",
+    "problem": "The view path has no stated integrity or consistency guarantee. The only mandatory check is the SHA-256 of the rebuilt original, which view mode skips by design. A crafted file could show one content in 'Lihat' and rebuild a different PDF in 'Persis', the same kind of two-interpretations problem the report criticises in ZIP. A plain hash also gives no authenticity, because an attacker can recompute it.",
+    "evidence": "In the spike, `view` is timed as `streams(&o)`, which only decompresses the lanes; the SHA assertion exists only in `unpack`. The README's index lists 'lokasi, ukuran, hash', but no rule ties what is viewed to what is rebuilt.",
+    "fix": "Require a per-frame hash check in view mode. Require that view derives entry boundaries only from the same recipe used for rebuild, with no separate name-to-lane map. Label content as 'belum diverifikasi' until the exact rebuild passes. Say that SHA-256 detects damage, not tampering."
+   },
+   {
+    "severity": "misleading",
+    "where": "README 'Versi codec dicatat' and archive use",
+    "problem": "Recording the codec version does not keep old files openable. preflate-rs 0.8 rejects 0.7 recipes, so every AIR2 reader (Python wheel, WebAssembly page) must ship every past recipe decoder forever, or old .air files stop opening. This is a major long-term cost of the recommended option and is missing from its 'Kekurangan'.",
+    "evidence": "The README itself states '`preflate-rs` 0.8 menolak resep buatan 0.7'. The options table lists only 'Perlu membuat wheel untuk Windows/Mac/Linux' as the downside of A. The 0.7.6 source serialises its parameters with the bitcode crate, so the recipe format is tied to the library.",
+    "fix": "Make 'freeze the recipe format in the AIR2 spec, with a vendored decoder and test vectors' a phase 1 gate, or choose token replay as the stable recipe. List it as a drawback of option A."
+   },
+   {
+    "severity": "misleading",
+    "where": "README headline 'Dari 190 file nyata' and speed table 'Mengambil isi saja'",
+    "problem": "Totals are weighted by bytes, and the mix favours the method. Developer packages (wheels, JARs) are 31% of the bytes, and nine versions of two arXiv papers are another 9%. The 'ZIP' category contains no ordinary user ZIPs. The view-speed average (390 vs 368 MB/s) hides that viewing DOCX and PPTX is much slower than plain inflate.",
+    "evidence": "From b19.jsonl: 60.5% overall; without arXiv and zip_wheels 64.7%; median file 66.8%. View vs inflate in fast mode, MB/s: DOCX 129 vs 459, PPTX 307 vs 1119, arXiv 425 vs 576; XLSX 207 vs 162, web PDF 731 vs 316.",
+    "fix": "Quote the median (66.8%) beside 60.5%. Rename the ZIP row 'paket Python/Java' and say ordinary ZIPs are untested. Give view speed per type, or say it is slower than inflate for DOCX and PPTX."
+   },
+   {
+    "severity": "minor",
+    "where": "README roadmap step 2 (`airone diff` / `airone apply`) and repo findings",
+    "problem": "The report presents versioned delta as new work, but the repo already has a delta encoder based on zstd patch-from, with reference and target hashes. Step 2 is therefore 'unwrap before the existing DeltaEncoder', which is smaller and could ship first. The delta results are the strongest part of the report, so this could change the order of phases.",
+    "evidence": "/home/user/airone/airone/collection/delta.py (DeltaEncoder: ZSTD dictionary with XOR fallback, reference_hash and target_hash checked). The project README lists 'DeltaEncoder' and 'ZSTD patch-from for versioned file sets'.",
+    "fix": "Mention DeltaEncoder and reframe step 2 as extending it. Consider whether unwrapped delta should come before the full container."
+   },
+   {
+    "severity": "minor",
+    "where": "README format diagram and speed item 1 (token replay)",
+    "problem": "Two omissions. The proposed container describes one file only (one original size, one SHA-256), with no entry names, folders or cross-file sharing, although the user asked for something 'kayak zip file'. Encryption or passwords are not mentioned either. Separately, the 3x token-replay figure 'pada 15 APK' leaves out that preflate-rs failed to encode 5 of the 20 APKs tested.",
+    "evidence": "Diagram header: 'magic, versi, ukuran asli, SHA-256'; roadmap step 1 is 'AIR2 untuk satu file'. literature.json facet 0 verdict 5: 'restored 15 of 20 APKs byte-exactly and failed to encode the other 5'.",
+    "fix": "State that multi-file archives and encryption are out of scope for v2, or reserve index fields for them now. Add the 5 of 20 encoding failures next to the 3x figure."
+   }
+  ]
+ }
+]

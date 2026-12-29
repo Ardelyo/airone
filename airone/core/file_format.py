@@ -1,5 +1,10 @@
-import struct
+import io
 import json
+import os
+import stat
+import struct
+
+from .atomic import atomic_write
 from ..exceptions import FormatError
 from ..compressors.base import CompressionResult
 
@@ -15,7 +20,7 @@ class AirFileFormat:
     @staticmethod
     def write(output_path, result: CompressionResult):
         """Write .air file"""
-        with open(output_path, 'wb') as f:
+        with atomic_write(output_path) as f:
             # 1. Prepare header
             # For simplicity in Phase 1, we use a basic header format
             # Magic + Version + Original Size + Compressed Size + Metadata Len
@@ -41,28 +46,46 @@ class AirFileFormat:
     def read(input_path):
         """Read .air file and return basic data"""
         with open(input_path, 'rb') as f:
-            header = f.read(AirFileFormat.HEADER_SIZE)
-            if len(header) < AirFileFormat.HEADER_SIZE:
-                raise FormatError("File too small to be a valid .air archive")
+            status = os.fstat(f.fileno())
+            if stat.S_ISREG(status.st_mode):
+                return AirFileFormat._parse(f, status.st_size)
+            content = f.read()  # a pipe has no size, so read it first
+            return AirFileFormat._parse(io.BytesIO(content), len(content))
+
+    @staticmethod
+    def _parse(f, size):
+        """Read a container of *size* bytes from the binary stream *f*"""
+        header = f.read(AirFileFormat.HEADER_SIZE)
+        if len(header) < AirFileFormat.HEADER_SIZE:
+            raise FormatError("File too small to be a valid .air archive")
+        
+        magic, version, original_size, comp_size, meta_len = struct.unpack('<4sHQQQ', header[:30])
+        
+        if magic != AirFileFormat.MAGIC:
+            raise FormatError(f"Invalid magic bytes. Expected {AirFileFormat.MAGIC}, got {magic}")
+        if version != AirFileFormat.VERSION:
+            raise FormatError(f"Unsupported AirOne format version: {version}")
             
-            magic, version, original_size, comp_size, meta_len = struct.unpack('<4sHQQQ', header[:30])
-            
-            if magic != AirFileFormat.MAGIC:
-                raise FormatError(f"Invalid magic bytes. Expected {AirFileFormat.MAGIC}, got {magic}")
-            if version != AirFileFormat.VERSION:
-                raise FormatError(f"Unsupported AirOne format version: {version}")
-                
-            metadata_bytes = f.read(meta_len)
+        # Checked before reading, so a damaged length cannot exhaust memory
+        if AirFileFormat.HEADER_SIZE + meta_len + comp_size > size:
+            raise FormatError("The .air file is truncated or damaged")
+
+        metadata_bytes = f.read(meta_len)
+        try:
             metadata = json.loads(metadata_bytes.decode('utf-8'))
-            
-            compressed_data = f.read(comp_size)
-            
-            return {
-                "original_size": original_size,
-                "compressed_size": comp_size,
-                "metadata": metadata,
-                "compressed_data": compressed_data
-            }
+        except (ValueError, RecursionError) as exc:
+            raise FormatError("The .air metadata is damaged") from exc
+        if not isinstance(metadata, dict):
+            raise FormatError("The .air metadata is damaged")
+        
+        compressed_data = f.read(comp_size)
+        
+        return {
+            "original_size": original_size,
+            "compressed_size": comp_size,
+            "metadata": metadata,
+            "compressed_data": compressed_data
+        }
 
     @staticmethod
     def validate(file_path):

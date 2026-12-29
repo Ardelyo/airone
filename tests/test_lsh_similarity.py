@@ -73,6 +73,20 @@ class TestMinHasher:
         assert sig.shape == (32,)
 
 
+def test_signature_matches_exact_arithmetic():
+    """Shingles above 2^63 used to overflow or lose precision."""
+    data = b"\xff\xfe\xfd\xfc\xfb\xfa\xf9\xf8" * 2 + b"plain text after it"
+    hasher = MinHasher(num_permutations=16)
+    prime = MinHasher._LARGE_PRIME
+    shingles = list(hasher._shingle_hashes(data))
+    assert max(shingles) > 2 ** 63
+    expected = [
+        min((int(a) * x + int(b)) % prime for x in shingles)
+        for a, b in zip(hasher._a, hasher._b)
+    ]
+    assert hasher.signature(data).tolist() == expected
+
+
 class TestLSHIndex:
 
     def test_add_and_find_identical(self, identical_content):

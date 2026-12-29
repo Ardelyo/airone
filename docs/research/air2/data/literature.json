@@ -1,0 +1,1328 @@
+{
+ "facets": [
+  {
+   "facet": "recompress",
+   "findings": [
+    {
+     "claim": "The mechanism that works for bit-exact DEFLATE recompression is predict-and-correct. preflate-rs decodes the stream to tokens, fingerprints the original compressor, re-runs a model of it, and stores only the mismatches with CABAC. Overhead, as a share of UNCOMPRESSED size: zlib 0.01-0.08%, zlib-ng 0.01-1.07%, libdeflate 0.01-1.51%, miniz_oxide 0.01-2.70%. Unknown encoders still round-trip, at a higher cost that the table does not quantify.",
+     "source_title": "microsoft/preflate-rs README (main branch, 0.8 format)",
+     "url": "https://raw.githubusercontent.com/microsoft/preflate-rs/main/README.md",
+     "quote": "| **zlib** | 0.01% | 0.01% | 0.01% | 0.01% | 0.01% | 0.01% | 0.01% | 0.08% | 0.03% | 0.01% |",
+     "opened": true,
+     "conditions": "Vendor table by compressor level 0-9. Test corpus, hardware and throughput are not stated. zlib-ng level 9 is N/A. zopfli, 7-Zip and kzip are not in the table. Overhead is relative to plaintext, so relative to the deflate stream it is several times larger.",
+     "relevance": "Best permissively maintained core for AirOne's ZIP/DOCX/PNG/PDF layer. The README says it is used in production cloud storage. The 0.8 corrections blobs are versioned and reject 0.7 data, so .air must record the codec version.",
+     "year": "2026"
+    },
+    {
+     "claim": "DEFLATE reconstruction cost depends heavily on the encoder. Grittibanzli needs roughly 0.5-1% for gzip -6 to -9, but 9% for zopfli and 21% for gzip -1. Recompression only pays if the better codec gains more than that.",
+     "source_title": "google/grittibanzli README",
+     "url": "https://raw.githubusercontent.com/google/grittibanzli/master/README.md",
+     "quote": "Well compressed choices will be roughly 0.5-1% for gzip -6 to -9, 9% for zopfli, 21% for gzip -1.",
+     "opened": true,
+     "conditions": "Author's rough figures after compressing the choices with PPMd or Brotli. No corpus or hardware given. The README does not state the percentage's base explicitly.",
+     "relevance": "Negative evidence: zopfli-optimised PNG/ZIP and fast-level streams can wipe out the gain. AirOne needs a per-stream decision with fallback to the raw deflate bytes.",
+     "year": "not stated on page"
+    },
+    {
+     "claim": "Comparison of the older tools. Old precomp needed only 3 zlib parameters but bailed out on 7zip/kzip streams. reflate (closed source) handles any stream but is near-perfect only for zlib level 9. preflate handles everything, yet gives more than 3 bytes of reconstruction data on an estimated 20-30% of zlib streams (usually a few tens of bytes), and is 50-500% slower than precomp/reflate on small streams or a single core.",
+     "source_title": "deus-libri/preflate README (v0.3.5)",
+     "url": "https://raw.githubusercontent.com/deus-libri/preflate/master/README.md",
+     "quote": "It bailed out for anything created by 7zip, kzip, or similar tools.",
+     "opened": true,
+     "conditions": "Author's own tests on some ten thousand deflate streams, plus 100+GB through a precomp fork on Windows. Hardware is not stated, and the 50-500% speed gap is the author's expectation.",
+     "relevance": "Suggests a two-tier design: first try exact zlib parameters (few bytes, fast), then fall back to a predictor plus corrections.",
+     "year": "not stated on page"
+    },
+    {
+     "claim": "On a ZIP made of plain deflate data the size win is large. silesia.zip goes from 67,633,896 bytes to 47,122,779 (69.7%) with precomp plus LZMA2, while 7-Zip Ultra directly on the ZIP only reaches 99.7%. Restore is byte-identical.",
+     "source_title": "schnaader/precomp-cpp README",
+     "url": "https://raw.githubusercontent.com/schnaader/precomp-cpp/master/README.md",
+     "quote": "Compressing with Precomp results in `silesia.pcf`. <br>Size: 47,122,779 bytes (69,7%)",
+     "opened": true,
+     "conditions": "Single file (Silesia corpus as a ZIP), precomp defaults (LZMA2). No timing given. Best case, because the content is highly compressible.",
+     "relevance": "Shows the '.zip becomes smaller and restores exactly' goal is real: about 30% less than the ZIP on compressible content.",
+     "year": "2021"
+    },
+    {
+     "claim": "The independent-tool benchmark closest to AirOne's use case. On 56 zip-family files, precomp reaches 39.33% of input against 44.10% for plain xz -9e and 44.96% for zstd -22, so deflate reconstruction adds only about 5 points there. On a zlib-made .tar.gz of C sources it is 68.85% (precomp) and 51.03% (PZA) against 99.99% for xz. Cost for all 75 files: precomp 100 s compress / 24 s extract, zstd 32 s / 0.8 s, PZA 2,585 s / 1,057 s.",
+     "source_title": "PZA wiki: Benchmarks",
+     "url": "https://raw.githubusercontent.com/wiki/YadeWira/PZA/Benchmarks.md",
+     "quote": "| compress | 45 s | **32 s** | 583 s | 165 s | 100 s | 1,154 s | 2,585 s |",
+     "opened": true,
+     "conditions": "75 files, 66.6 MB, one thread per file, two Xeon E5-2697A v4 under a load of about 55, so times are rough by the author's own statement. precomp 0.4.8 -lt1 LZMA2, xz 5.8.3 -9e, zstd 1.5.7 -22 --long=27. Measured 2026-12-04 by PZA's author, a competing tool. One jar holds 357 stored entries, which flatters generic codecs. Derived: precomp extract is about 2.8 MB/s of original.",
+     "relevance": "Direct evidence against 'faster than ZIP' for strong modes: restoring with precomp took about 30x longer than zstd extraction here. A zstd-based fast tier is needed.",
+     "year": "2026"
+    },
+    {
+     "claim": "preflate-rs costs restore latency and is not failure-free on real ZIP containers. Restoring one APK took 18.03 s, against 0.72 s for a tool that stores the original Huffman headers and LZ77 tokens and replays them. preflate-rs saved more on that APK (16.44% vs 11.60%), but less across 15 APKs (3.94% vs 8.61%), and it failed during encoding on 5 further APKs.",
+     "source_title": "microsoft/preflate-rs issue #83: Optional DEFLATE token replay for faster APK restoration on Android",
+     "url": "https://github.com/microsoft/preflate-rs/issues/83",
+     "quote": "On Bilibili 9.22.0, preflate-rs saved more space (16.44% vs. 11.60%)",
+     "opened": true,
+     "conditions": "Third-party, by the author of competing StorePack. Baseline is direct Zstd 19 on the APK. preflate-rs 0.8.0: one cold run. StorePack: four workers, median of six cold runs. Thread counts are not matched and hardware is not on the page. No maintainer reply. Read through a page-extraction tool.",
+     "relevance": "Key design lever for .air: offer 'token replay' (fast expansion) as an alternative to 'predict and correct' (smallest size), chosen per stream.",
+     "year": "2026"
+    },
+    {
+     "claim": "Real-world PDF recompression works but has a trap. FlateDecode is zlib-wrapped, so feeding whole streams to a raw-deflate reconstructor fell back silently on all 3,631 PDFs in a ~10 GB corpus. After stripping the 2-byte header and 4-byte Adler-32, stream success on 5 PDFs was 64/64, 180/181, 28/28 and 23/24 (four figures listed).",
+     "source_title": "twitzelbos/tzip issue #290: preflate 100% silent fallback on real-world PDF corpus",
+     "url": "https://github.com/twitzelbos/tzip/issues/290",
+     "quote": "Across 5 real PDFs with the strip: 64/64, 180/181, 28/28, 23/24.",
+     "opened": true,
+     "conditions": "preflate-rs v0.7.6, ~3,600-entry PDF corpus. The success rates come from only a handful of PDFs. Read through a page-extraction tool.",
+     "relevance": "Checklist for AirOne's PDF path: handle the RFC 1950 wrapper, never fall back silently, and fall back per stream rather than per file.",
+     "year": "2026"
+    },
+    {
+     "claim": "The only measured PDF-specific saving I found with preflate-based recompression: 25.9% average size reduction over 11 real PDFs (academic papers, manuals, forms), and 33% on one 1.1 MB manual with byte-identical extraction.",
+     "source_title": "twitzelbos/tzip PR #291: preflate FlateDecode as zlib, per-stream fallback",
+     "url": "https://github.com/twitzelbos/tzip/pull/291",
+     "quote": "Validation on 11 real PDFs: 25.9% average size reduction,",
+     "opened": true,
+     "conditions": "n=11, mixed set. Back-end codec level, hardware and speed not stated. The sha256 match is reported for a representative PDF, not explicitly for all 11. The PR notes some flat-filled forms stay mostly verbatim. Read through a page-extraction tool.",
+     "relevance": "A realistic target of about 25% on text and vector PDFs. Scanned or JPEG-heavy PDFs are bounded by the JPEG gain instead. AirOne should run its own larger PDF benchmark.",
+     "year": "2026"
+    },
+    {
+     "claim": "Lepton proves bit-exact recompression at hyperscale: JPEGs shrink to 77% on average and 203 PiB of input was reduced by 46 PiB. Median decode is under 60 ms and p99 under 250 ms per chunk (4 MiB max), 300 Mbps decode on 16 cores, median encode 170 ms. Generic codecs (deflate, brotli, LZMA, zstd) saved 1% or less on the same JPEGs. The authors state that server-side use does not reduce network utilisation, which needs the codec in the client.",
+     "source_title": "The Design, Implementation, and Deployment of a System to Transparently Compress Hundreds of Petabytes of Image Files For a File-Storage Service (NSDI'17)",
+     "url": "https://arxiv.org/abs/1704.06192",
+     "quote": "losslessly compresses JPEG images to 77% of their original size on average",
+     "opened": true,
+     "conditions": "233,376 sampled Dropbox chunks, 2.6 GHz Intel Xeon E5-2650v2, icc 16. Successful baseline JPEGs average 22.69% savings; 22.4% over all sampled chunks including rejects.",
+     "relevance": "Strongest primary evidence for the 'small while shared, exact when opened' idea. Its 'Huffman handover words' are the technique to copy for streaming and random access into re-expanded data.",
+     "year": "2017"
+    },
+    {
+     "claim": "Even a mature recompressor rejects about 6% of inputs. In Dropbox's backfill 94.069% succeeded; 3.043% were progressive, 1.535% unsupported JPEG, 0.478% CMYK, and 0.001% failed round-trip. Dropbox round-trip tests every file before admission and stores Deflate instead on failure. Nondeterministic C++ caused a real bug found in qualification.",
+     "source_title": "Lepton, NSDI'17, sections 5.7-6.2",
+     "url": "https://arxiv.org/pdf/1704.06192",
+     "quote": "Roundtrip failed . . . . . . . 0.001%",
+     "opened": true,
+     "conditions": "Exit codes from the first 2 months of backfill. Progressive and CMYK support existed in the binary but was disabled in production.",
+     "relevance": "Mandatory rule for .air: decode and compare the hash before accepting a stream, otherwise store the raw bytes, and keep the decoder deterministic across platforms.",
+     "year": "2017"
+    },
+    {
+     "claim": "JPEG XL lossless transcoding saves about 20% on typical camera or libjpeg output, but much less on already-optimised JPEGs: 9.5-15% for mozjpeg at quality 50 and above, 10.7-16.7% for jpegli at the same qualities. A small 'jbrd' box holds what is needed for byte-exact restoration, and the image stays viewable without it.",
+     "source_title": "The JPEG XL Image Coding System: History, Features, Coding Tools, Design Rationale, and Future",
+     "url": "https://arxiv.org/abs/2506.05987",
+     "quote": "reducing file sizes — and thus transmission and storage costs — by about 20% while allowing byte-for-byte exact reconstruction",
+     "opened": true,
+     "conditions": "Figure 53: 8-bit colour photos from imagecompression.info, libjxl v0.11.1 default settings. No transcoding speed reported. Authors are JPEG XL's designers.",
+     "relevance": "An ISO-standard option for JPEGs embedded in PDF/DOCX, and the only one where the transported form is itself a viewable image. Expect about 10% on web-optimised images.",
+     "year": "2025"
+    },
+    {
+     "claim": "Head-to-head JPEG recompressors on 151 photos (output as % of input): packJPG 76.62, brunsli 77.98, Lepton 79.42, JPEG XL 79.80. Single-thread compress/decompress: brunsli 13.3/9.0 s, JPEG XL 26.7/10.7 s, Lepton 40.8/15.3 s, packJPG 68.1/34.9 s. With 8 processes, brunsli takes 1.9/1.4 s. Most of these tools do not detect corruption: of 4,000 bit flips, a wrong JPEG came back with no error 3,712 times for Lepton, 361 for JPEG XL and 195 for brunsli.",
+     "source_title": "YadeWira/PJA README (benchmarks)",
+     "url": "https://raw.githubusercontent.com/YadeWira/PJA/main/README.md",
+     "quote": "| decompress, 1 thread | 34.9 s | 10.7 s | 15.3 s | **9.0 s** | 33.9 s |",
+     "opened": true,
+     "conditions": "78.4 MB of photos, two Xeon E5-2697A v4. Lepton accepted only 136 of 151 and unaccepted files count at full size. JPEG XL 0.11.2. Authored by a competing tool. Derived single-thread decode: brunsli about 8.7 MB/s, JPEG XL about 7.3 MB/s. The bit-flip test used 20 photos.",
+     "relevance": "brunsli gives the best speed/size balance and parallelises to about 56 MB/s decode on 8 processes (derived). .air must carry its own strong checksum per stream.",
+     "year": "2026"
+    },
+    {
+     "claim": "Learned JPEG recompression reaches about 30-36% savings against 19.5-26% for Lepton, but needs a GPU. For 1080p images: neural 57 FPS on an NVIDIA T4, Lepton 178 FPS decode on CPU. The context-mixing CMIX saves 23-30% but needs about 4.2x10^5 ms (7 minutes) per 1080p image.",
+     "source_title": "Efficient Learned Lossless JPEG Recompression",
+     "url": "https://arxiv.org/abs/2308.13287",
+     "quote": "we can obtain a good throughput of 57 FPS for 1080P images on NVIDIA T4 GPU",
+     "opened": true,
+     "conditions": "Kodak, DIV2K, CLIC at JPEG quality 75. CPU i9-10900X; Lepton 16 threads, JPEG XL 20 threads, T4 GPU with TensorRT. The evaluation works on quantised DCT coefficients; exact original file-byte reconstruction (headers, Huffman layout) is not evaluated on the pages I read.",
+     "relevance": "Shows the ceiling for a neural approach: roughly 8-12 extra points, at the cost of a GPU on both sides. Not suitable as AirOne's default.",
+     "year": "2023"
+    },
+    {
+     "claim": "Transfer-layer precedent for ZIP content: Google Play's File-by-File patching decompresses deflate, sends a delta, then recompresses to exactly the original bytes. Updates average 65% smaller than the full app (47% with bsdiff alone). The cost is a little over a second per MB of recompression on 2015-era devices, so it was limited to background updates.",
+     "source_title": "Saving Data: Reducing the size of App Updates by 65% (Android Developers Blog)",
+     "url": "https://android-developers.googleblog.com/2016/12/saving-data-reducing-the-size-of-app-updates-by-65-percent.html",
+     "quote": "recompression can take a little over a second per megabyte and on older or less powerful devices it can be longer",
+     "opened": true,
+     "conditions": "Play Store APK updates in 2016 where the receiver already has the old version. Relies on nearly all streams being zlib at level 6 or 9. archive-patcher leaves files alone if their deflate settings cannot be inferred, and does not support zip64.",
+     "relevance": "Closest existing proof of the 'dedup vs what the receiver has' idea, and of its price. The biggest wins come from deltas against receiver state, not from recompression alone.",
+     "year": "2016"
+    }
+   ],
+   "summary": "Bit-exact recompression of already-compressed files is feasible and proven in production, but \"always faster than ZIP\" is not supported by this evidence.\n\n**DEFLATE (ZIP, DOCX, PNG, PDF)**\n- Modern tools decode the stream, predict what the original encoder did, and store only the corrections. preflate-rs overhead is 0.01-0.08% of plaintext for zlib and up to about 1-2.7% for zlib-ng, libdeflate and miniz.\n- Weak spots are zopfli and gzip -1: Grittibanzli reports about 9% and 21%.\n- Measured gains: silesia.zip to 69.7%, 11 real PDFs 25.9% smaller on average, and a zlib .tar.gz to 51-69%. A mixed ZIP set gained only about 5 points over plain xz.\n\n**JPEG**\n- Expect about 20-23% on ordinary photos, and only 10-15% on mozjpeg or jpegli output.\n- brunsli has the best speed/size balance in the one head-to-head I found. JPEG XL is the only one of these that is an ISO standard and viewable in transit.\n- Learned models reach 30-36% but need a GPU.\n\n**Speed is the main obstacle**\n- Strong deflate reconstruction restored about 30 times slower than zstd in one benchmark (24 s vs 0.8 s for 66.6 MB).\n- One APK took 18.03 s to restore with preflate-rs, against 0.72 s with stored-token replay.\n- Lepton shows expansion can stream and run in parallel if the format stores resume points.\n\n**What this suggests for a .air transfer format (my inference, not a sourced result)**\n1. Choose per stream between raw, token replay, exact zlib parameters, and predict-plus-corrections, keeping a method only if it is smaller.\n2. Decode and check a hash before accepting any stream. Lepton succeeded on 94.069% of inputs in production, and preflate-rs failed on 5 APKs in one test.\n3. Fall back per stream, never per file and never silently.\n4. Store resume points for parallel, random-access expansion.\n5. Deduplicate on decompressed content against what the receiver already has. That is where the largest transfer saving appeared (Google Play, 65% versus the full app).\n\n**Academic coverage is thin.** JPEG recompression is well studied, but I found no peer-reviewed evaluation of bit-exact DEFLATE or PDF recompression. The deflate evidence is README tables, GitHub issues and a competitor's benchmark. Two related papers I opened but left out of the findings:\n- Z-Dedup (par.nsf.gov/servlets/purl/10095182) found mostly 0% redundancy between differently compressed packages of the same content. This supports deduplicating after unpacking.\n- \"Recompressing compressed data\" (ICTCS 2026, ceur-ws.org/Vol-4269/paper39.pdf) worked on 7z output without decompressing. It gained at most 0.34% on real files, so skipping the decode step does not pay.",
+   "open_questions": [
+    "No primary source gives preflate-rs throughput in MB/s. A local benchmark of analysis and restore speed is needed before any speed claim.",
+    "How large are preflate-rs corrections for 7-Zip, zopfli/oxipng and kzip streams? Its table omits them, and the Grittibanzli zopfli figure (9%) is for a different tool.",
+    "PDF savings rest on 11 files from one project. A larger corpus split into text, scanned, form and Office-exported PDFs is needed, including encrypted, object-stream and LZW cases.",
+    "I found no measured savings specific to DOCX, XLSX or PPTX. The zip-family set mixes jar, kra, cbz and DOS-era zips.",
+    "Would storing Huffman headers plus LZ77 tokens (as Puffin and StorePack do) compress well enough to be the default fast-expand mode? Only a competitor's APK numbers exist.",
+    "AntiX could not be evaluated: the guessed README path returned 404 and searches found no benchmark. The encode.su threads on preflate and brunsli returned 403, so reflate results come only from the preflate README.",
+    "Which deflate stream types make preflate-rs 0.8.0 fail at encoding (5 APKs in issue #83)? The cause is not given there. A separate precomp issue (#126) reports C++ preflate rejecting a valid Huffman tree in a gzip that appeared to come from Go.",
+    "Format stability: preflate-rs 0.8 rejects 0.7 data. AirOne needs a policy for pinning or bundling decoder versions so old .air files keep opening.",
+    "The GitHub issue and PR quotes were read through a page-extraction tool, not raw HTML, so re-check them before publishing."
+   ],
+   "verdicts": [
+    {
+     "claim": "preflate-rs predict-and-correct with CABAC; overhead as share of uncompressed size: zlib 0.01-0.08%, zlib-ng 0.01-1.07%, libdeflate 0.01-1.51%, miniz_oxide 0.01-2.70%; unknown encoders round-trip at unquantified higher cost.",
+     "verdict": "confirmed",
+     "url": "https://raw.githubusercontent.com/microsoft/preflate-rs/main/README.md",
+     "reason": "I opened the README and every range matches the table. The Parse, Estimate, Predict and Encode-differences (CABAC) steps are described as claimed. The page also says 'Unrecognized compressors still round-trip correctly — the corrections overhead is simply higher'. The base is stated as 'percentage of uncompressed data'. zlib-ng level 9 is N/A, and incompatible blob versions are rejected. Caveats: these are vendor figures with no corpus or hardware, and the 0.01% floors include level 0. The adjectives 'best core' and 'permissively maintained' are opinion. The licence is Apache-2.0."
+    },
+    {
+     "claim": "Grittibanzli: 0.5-1% for gzip -6 to -9, 9% for zopfli, 21% for gzip -1; recompression pays only if the better codec gains more.",
+     "verdict": "confirmed",
+     "url": "https://raw.githubusercontent.com/google/grittibanzli/master/README.md",
+     "reason": "The quote is verbatim, and the next sentence supports the break-even rule: 'As long as this percentage is smaller than the gain from Brotli-compressing the rest, the deflate container can be losslessly reduced.' Caveat: the 21% for gzip -1 is specific to this tool's predictor, which is tuned for gzip -6 to -9. preflate-rs reports 0.01% for zlib level 1. So 'fast-level streams wipe out the gain' does not carry over to a modern predictor, while zopfli-type streams remain a risk."
+    },
+    {
+     "claim": "Old precomp needed only 3 zlib parameters but bailed on 7zip/kzip; reflate handles any stream but is near-perfect only for zlib level 9; preflate handles everything, gives >3 bytes on an estimated 20-30% of zlib streams, and is 50-500% slower than precomp/reflate on small streams or a single core.",
+     "verdict": "confirmed",
+     "url": "https://raw.githubusercontent.com/deus-libri/preflate/master/README.md",
+     "reason": "All parts are in the README, including 'probably 20-30%', 'usually only a few tens of bytes though' and '(Expected to be around 50-500%)'. Three nuances. 'Handles everything' is the author's phrase 'eats anything', but the same README warns of possible unknown corner cases where it fails and of crashes on invalid streams. The precomp limit applies only to old versions, because mainline precomp now embeds preflate. The page is copyright 2018, so the speed gap predates preflate-rs."
+    },
+    {
+     "claim": "silesia.zip goes from 67,633,896 to 47,122,779 bytes (69.7%) with precomp plus LZMA2; 7-Zip Ultra on the ZIP only reaches 99.7%; restore is byte-identical.",
+     "verdict": "confirmed",
+     "url": "https://raw.githubusercontent.com/schnaader/precomp-cpp/master/README.md",
+     "reason": "The numbers match the README usage table (67,633,896; 67,405,052 = 99.7%; 47,122,779 = 69.7%; diff reports the files identical). It is one file from the author's own usage example, with no timing. 2021 is only the end of the copyright range, not a measurement date."
+    },
+    {
+     "claim": "Independent-tool benchmark: on 56 zip-family files precomp reaches 39.33% vs 44.10% xz and 44.96% zstd, so deflate reconstruction adds only about 5 points there; on a .tar.gz of C sources 68.85% (precomp) and 51.03% (PZA) vs 99.99% xz; time for 75 files: precomp 100/24 s, zstd 32/0.8 s, PZA 2,585/1,057 s.",
+     "verdict": "corrected",
+     "url": "https://raw.githubusercontent.com/wiki/YadeWira/PZA/Benchmarks.md",
+     "reason": "Every quoted number matches the page. The framing is wrong in three ways. (1) It is not independent: PZA's own author wrote it. (2) 'Only about 5 points' is diluted. One jar of 357 stored entries is 19.2 MB of the 45.8 MB set, and there is no deflate to undo in it. Without that jar I compute about 52.5% for xz and 45.4% for precomp, roughly 7 points. The set also includes DOS-era shrink/implode and encrypted zips. (3) The largest result on the page is left out: on the 18-file gzip set precomp reaches 26.11% against 79.41% for xz. precomp's gain also includes opening nested JPEG, PNG, PDF and archives, not only deflate.",
+     "corrected_claim": "In a benchmark by PZA's own author (75 files, 66.6 MB, one thread, machine under load about 55), precomp beats xz -9e by about 5 points on the zip family (39.33% vs 44.10%). That is about 7 points if the 19.2 MB jar of stored entries is excluded (derived). The gap is about 31 points on a zlib .tar.gz of C sources (68.85% vs 99.99%) and about 53 points on the 18-file gzip set (26.11% vs 79.41%). Part of precomp's gain comes from also opening embedded JPEG, PNG, PDF and archives. Rough times for all 75 files (compress / extract): precomp 100 / 24 s, zstd -22 32 / 0.8 s, PZA 2,585 / 1,057 s."
+    },
+    {
+     "claim": "Restoring one APK took 18.03 s with preflate-rs vs 0.72 s for a token-replay tool; preflate-rs saved more on that APK (16.44% vs 11.60%) but less across 15 APKs (3.94% vs 8.61%), and failed encoding on 5 further APKs.",
+     "verdict": "corrected",
+     "url": "https://raw.githubusercontent.com/zzjzzj1/storepack-apk/b6691ae669ab1ad95940a83e48410e355559bca8/benchmarks/android/three-way.md",
+     "reason": "The issue text supports every number (issue #83, opened 11 Dec 2026, read through WebFetch). I also opened the per-app results it links. The 18.03 s APK is the slowest of the 15 preflate-rs restores, so the 25x ratio is a worst-case pick. The 15 restores range from 0.62 to 18.03 s, with a median of about 1.67 s. The per-app slowdown against StorePack has a median of about 3x (derived). 'Hardware is not on the page' holds for the issue only. The linked file names a REDMI K80 Ultra (Android 17, ARM64), and shows StorePack using about 4.8 cores where preflate-rs mostly used one. It also shows a cost the finding omits: typical peak memory of about 270 MiB for preflate-rs against about 35 MiB. The slow restores are mostly the APKs where preflate-rs saved a lot. The cause of the 5 failures is not explained.",
+     "corrected_claim": "On a REDMI K80 Ultra, preflate-rs 0.8.0 + Zstd 19 restored 15 of 20 APKs byte-exactly and failed to encode the other 5. Restore took 0.62-18.03 s per APK (median about 1.7 s, one cold run each, mostly one core, about 270 MiB peak memory). StorePack 0.5.0 token replay took 0.19-1.08 s on the same 15 APKs (4 threads, about 35 MiB). The 18.03 s vs 0.72 s case is the slowest, and the median slowdown is about 3x (derived). Against direct Zstd 19, preflate-rs saved more on that APK (16.44% vs 11.60%) but less over the 15 (3.94% vs 8.61%). The figures come from StorePack's author."
+    },
+    {
+     "claim": "FlateDecode is zlib-wrapped, so feeding whole streams to a raw-deflate reconstructor fell back silently on all 3,631 PDFs in a ~10 GB corpus; after stripping header and Adler-32, stream success was 64/64, 180/181, 28/28, 23/24.",
+     "verdict": "confirmed",
+     "url": "https://github.com/twitzelbos/tzip/issues/290",
+     "reason": "The issue, read through WebFetch, says '3,631 out of 3,631 PDF entries landed with method store'. It names preflate-rs v0.7.6 and lists the four ratios under 'Across 5 real PDFs with the strip'. Scope limit: this was an integration bug in tzip, not a limit of the method, and it was closed as fixed on 24 Dec 2026. The preflate-rs container README says that crate already detects zlib-wrapped streams, so the trap applies only when calling the core raw-DEFLATE API directly. The success rates cover 4-5 PDFs, not the corpus."
+    },
+    {
+     "claim": "The only measured PDF-specific saving found with preflate-based recompression: 25.9% average over 11 real PDFs, and 33% on one 1.1 MB manual with byte-identical extraction.",
+     "verdict": "corrected",
+     "url": "https://github.com/twitzelbos/tzip/pull/291",
+     "reason": "The PR (merged 24 Dec 2026, read through WebFetch) contains 'Validation on 11 real PDFs: 25.9% average size reduction', the mix of academic papers, manuals and forms, and 'Manual roundtrip on a real 1.1 MB PDF: byte-identical extract, 33 % size saved'. Two problems. '1.1 MB manual' misreads the text: 'manual' describes the roundtrip test, not the document. The PR also does not state the baseline for the reduction, and says the per-stream breakdown 'shows a wide range'. The 'only one found' wording is a search limitation, not a fact I can confirm. Using 25% as a target for text and vector PDFs is an extrapolation from n=11.",
+     "corrected_claim": "The tzip PR reports a 25.9% average size reduction over 11 real PDFs (academic papers, manuals, forms) and 33% on one real 1.1 MB PDF whose extraction was byte-identical (a manually run roundtrip test, not necessarily a manual). The baseline, back-end level and other per-file results are not given, results varied widely, and some flat-filled forms gained nothing. Treat about 25% as a hypothesis to test, not a target."
+    },
+    {
+     "claim": "Lepton: JPEGs shrink to 77% on average, 203 PiB reduced by 46 PiB; median decode under 60 ms, p99 under 250 ms, 300 Mbps on 16 cores, median encode 170 ms; generic codecs saved 1% or less; server-side use does not reduce network utilisation.",
+     "verdict": "confirmed",
+     "url": "https://arxiv.org/pdf/1704.06192",
+     "reason": "All figures are in the paper: abstract; 'under 250 ms at the 99th percentile (p99), and the median (p50) decode time is under 60 ms'; '16 CPU cores to decode at 300 Mbps by processing 2 images concurrently'; '170 ms in the median case'; 'savings of 1% or less'; 'does not reduce network utilization'. The conditions (233,376 chunks, 2.6 GHz E5 2650v2, icc 16, 22.69% and 22.4%) also match. Small notes: the 300 Mbps is for two images at once, and the '1% or less' statement comes from a separately described 200,000-JPEG evaluation. The Huffman handover words claim is correct."
+    },
+    {
+     "claim": "Even a mature recompressor rejects about 6% of inputs: 94.069% succeeded, 3.043% progressive, 1.535% unsupported JPEG, 0.478% CMYK, 0.001% failed round-trip; Dropbox round-trips every file and stores Deflate on failure; nondeterministic C++ caused a real bug found in qualification.",
+     "verdict": "confirmed",
+     "url": "https://arxiv.org/pdf/1704.06192",
+     "reason": "The exit-code table (section 6.2), the admission round-trip check with Deflate fallback (section 5.7) and the qualification bugs (sections 5.2 and 6.1) all match. Nuances: the roughly 6% includes 0.801% 'Not an image'. In the paper's benchmark sample the rejects were 3.6% of chunks but only 1.2% of bytes. Progressive and CMYK rejection was a deliberate policy, since the binary could process them. The 0.001% round-trip failures are attributed 'largely' to corrupt JPEG inputs. So the 6% is mostly scope policy at Dropbox, not a general failure rate for recompressors."
+    },
+    {
+     "claim": "JPEG XL lossless transcoding saves about 20% on typical camera or libjpeg output but 9.5-15% for mozjpeg at quality >=50 and 10.7-16.7% for jpegli; a small jbrd box enables byte-exact restoration and the image is viewable without it.",
+     "verdict": "confirmed",
+     "url": "https://arxiv.org/pdf/2506.05987",
+     "reason": "I read Figure 53 in full. mozjpeg v5.0.0 at quality 50-98 gives -15.02% to -9.54%. jpegli v0.11.1 at quality 50-98 gives -16.73% to -10.72%. libjpeg-turbo and libjpeg 1.70 at quality 50 and above give about 19-24%. The abstract-level quote, the jbrd description ('Typically it is relatively small') and 'This jbrd box is not needed to display a recompressed JPEG image' are all present. Caveats: savings rise at low quality (libjpeg-turbo q20 34.8%, mozjpeg q20 19.5%), so 'about 10% on web-optimised images' fits only very high quality. At web-typical quality 50-80 the mozjpeg figures are 12.5-15%. The authors are the format's designers."
+    },
+    {
+     "claim": "151 photos: packJPG 76.62, brunsli 77.98, Lepton 79.42, JPEG XL 79.80; timings as listed; most of these tools do not detect corruption: of 4,000 bit flips a wrong JPEG came back with no error 3,712 times for Lepton, 361 for JPEG XL, 195 for brunsli.",
+     "verdict": "corrected",
+     "url": "https://raw.githubusercontent.com/YadeWira/PJA/main/README.md",
+     "reason": "The sizes and timings match the README, and the derived throughputs are right. 'Most of these tools do not detect corruption' is false on the project's own data. Its wiki Safety page (https://raw.githubusercontent.com/wiki/YadeWira/PJA/Safety-and-robustness.md) reports errors on 3,996 of 4,000 flips for packJPG, 3,805 for brunsli and 3,639 for JPEG XL. Only Lepton mostly fails, with 287 errors. The Lepton figure is also overstated: 'no error' there means exit code 0, and 3,684 of the 3,712 cases printed STREAM_INCONSISTENT or THREAD_PROTOCOL_ERROR. In the 7 cases re-run, the output was an empty or truncated file, not a plausible wrong JPEG. The brunsli and JPEG XL silent cases were valid-looking JPEGs. The omitted packJPG figure is 4. The Lepton tested is Dropbox's original code, not Microsoft's Rust port.",
+     "corrected_claim": "On 151 photos (78.4 MB, two Xeon E5-2697A v4 with other work running, benchmark by a competing tool's author): packJPG 76.62%, brunsli 77.98%, Lepton 79.42% (took 136 of 151), JPEG XL 79.80%. brunsli is fastest at 13.3 / 9.0 s single-thread and 1.9 / 1.4 s with 8 processes. Over 4,000 single-bit flips, wrong output with exit code 0 occurred 4 times for packJPG, 195 for brunsli (about 5%), 361 for JPEG XL (about 9%) and 3,712 for Dropbox Lepton, although Lepton printed an error message in 3,684 of those. None of these four stores a hash of the original, so .air still needs its own checksum per stream."
+    },
+    {
+     "claim": "Learned JPEG recompression reaches about 30-36% savings vs 19.5-26% for Lepton but needs a GPU; 1080p: neural 57 FPS on T4, Lepton 178 FPS decode on CPU; CMIX saves 23-30% but needs about 4.2x10^5 ms per 1080p image.",
+     "verdict": "confirmed",
+     "url": "https://arxiv.org/pdf/2308.13287",
+     "reason": "Tables 1 and 3 match. The learned method saves 29.96-35.57%, Lepton 19.50-25.98% and CMIX 23.01-29.72%. Throughput is 57 FPS (int8 model on T4) against 177.78 FPS for Lepton decode on 16 threads of an i9-10900X. CMIX takes 4.1x10^5 / 4.2x10^5 ms on one thread. Three refinements. In JPEG 4:4:4, CMIX was run only on Kodak. The Lepton figure was measured without decode validation. The relevance note's '8-12 extra points' should be about 9.5-10.5 points over Lepton, computed from Table 1 across all eight columns. 'Needs a GPU' means only GPU results were reported. The inputs are quantised DCT coefficients extracted with torchjpeg, and I found no evaluation of original-file byte reconstruction."
+    },
+    {
+     "claim": "Google Play File-by-File patching: updates average 65% smaller than the full app (47% with bsdiff alone), exact recompression, a little over a second per MB on 2015-era devices, limited to background updates.",
+     "verdict": "confirmed",
+     "url": "https://android-developers.googleblog.com/2016/12/saving-data-reducing-the-size-of-app-updates-by-65-percent.html",
+     "reason": "All figures and the auto-update-only limit are in the 6 December 2016 post. It also says level 6 and level 9 'are the only settings we encountered in practice'. The archive-patcher README confirms that files whose deflate settings cannot be inferred are left alone, and that zip64 is not handled. Caveats: the speed figure is for 2015 phones and has not been re-measured, so it should not be used as a present-day cost. 'The biggest wins come from deltas, not recompression alone' is the finding's inference, since the post does not test recompression without a delta."
+    }
+   ]
+  },
+  {
+   "facet": "typed",
+   "findings": [
+    {
+     "claim": "Raw decode speed is the easiest win over ZIP, but the size of the win depends on the DEFLATE baseline. On the same box, zlib 1.3.2 -6 decodes at 314 MB/s, libdeflate 1.26 -6 at 820 MB/s, zstd 1.5.7 -1 at 1351 MB/s and lz4 at 3832 MB/s. So zstd is about 4x faster than stock zlib, but only about 1.6x faster than a modern DEFLATE decoder.",
+     "source_title": "lzbench 2.4 README, single-threaded benchmark table",
+     "url": "https://raw.githubusercontent.com/inikep/lzbench/master/README.md",
+     "quote": "| libdeflate 1.26 -6      |  82.1 MB/s |   820 MB/s |    67510615 | 31.85 | ... | zlib 1.3.2 -6           |  26.8 MB/s |   314 MB/s |    68228431 | 32.19 | ... | zstd 1.5.7 -1           |   411 MB/s |  1351 MB/s |    73193704 | 34.53 |",
+     "opened": true,
+     "relevance": "Sets the honest 'faster than ZIP' target. Any .air benchmark must include libdeflate, not only Python zlib. Note that zstd -1 is slightly larger than zlib -6 on this corpus; zstd -5 is smaller (29.60%) at 1172 MB/s decode.",
+     "conditions": "silesia.tar (211,947,520 bytes), in-memory, 1 thread, AMD EPYC 9555P at 3.20 GHz, turbo off, gcc 15.2, Ubuntu 26.04. Ratio column is compressed/original in percent. File is on the moving master branch.",
+     "year": "2026"
+    },
+    {
+     "claim": "The zstd project's own table gives the same ordering on a desktop CPU: zstd -1 ratio 2.896 at 1550 MB/s decode, zlib -1 ratio 2.743 at 390 MB/s, lz4 ratio 2.101 at 3850 MB/s. zstd decode speed stays roughly constant across levels, so the sender can spend more effort without slowing the receiver.",
+     "source_title": "Zstandard README (benchmarks)",
+     "url": "https://raw.githubusercontent.com/facebook/zstd/dev/README.md",
+     "quote": "Decompression speed is preserved and remains roughly the same at all settings, a property shared by most LZ compression algorithms, such as [zlib] or lzma.",
+     "opened": true,
+     "relevance": "Supports an asymmetric design: compress once at a high level, expand fast everywhere. It also allows re-levelling in transit without changing the decoder.",
+     "conditions": "Silesia corpus, Core i7-9700K at 4.9 GHz, Ubuntu 24.04, gcc 14.2.0, lzbench, in-memory. Vendor-run benchmark.",
+     "year": "2025"
+    },
+    {
+     "claim": "OpenZL splits a compressor into a graph of small codecs. Each frame chunk carries its resolved decode graph, so one universal decoder can read every configuration with no side information.",
+     "source_title": "OpenZL: A Graph-Based Model for Compression (arXiv 2510.03203)",
+     "url": "https://arxiv.org/pdf/2510.03203",
+     "quote": "A frame is organized into chunks, which can be decoded independently. Each chunk starts with a description of its resolved graph followed by the edge payloads (leaf data) and, optionally, integrity checksums. This is enough for the decoder to safely rebuild the original payload without sideband information.",
+     "opened": true,
+     "relevance": "This is the direct template for a new .air container: typed streams, a per-chunk decode graph and one audited decoder with a fixed codec vocabulary. New PDF or DOCX strategies can then ship on the encoder side only, provided they use existing codecs.",
+     "conditions": "Architectural statement. Frames also declare a format version and capability requirements, so adding a new codec still requires a decoder upgrade.",
+     "year": "2025"
+    },
+    {
+     "claim": "On well-structured binary data, format-awareness beats general compressors on size and speed at once. For the 'sao' star catalogue, OpenZL reaches x2.06 at 340 MB/s compress and 1200 MB/s decompress. xz -9 gets x1.64 at 3.5/45 MB/s, and zstd -3 gets x1.31 at 220/850 MB/s.",
+     "source_title": "Introducing OpenZL (Engineering at Meta)",
+     "url": "https://engineering.fb.com/2025/10/06/developer-tools/openzl-open-source-format-aware-compression-framework/",
+     "quote": "Compressed Size 5,531,935 B 4,414,351 B 3,516,649 B Compression Ratio x1.31 x1.64 x2.06 Compression Speed 220 MB/s 3.5 MB/s 340 MB/s Decompression Speed 850 MB/s 45 MB/s 1200 MB/s",
+     "opened": true,
+     "relevance": "The best-case evidence for typed streams. The analogous parts in AirOne's targets would be XLSX numeric columns, PDF xref and width tables and font tables, but that transfer is an inference no source here tested.",
+     "conditions": "Single file 'sao' from Silesia, Apple M1, clang-17. Columns are zstd -3, xz -9, OpenZL. Vendor-run.",
+     "year": "2025"
+    },
+    {
+     "claim": "NEGATIVE: OpenZL gives essentially no gain on text or XML prose. On enwik7 the trained compressor simply falls back to zstd-6 (ratio 3.04, versus 3.58 for zstd-19 and 3.68 for xz-9), while the text-specific xwrt reaches 4.86 at under 1 MB/s.",
+     "source_title": "OpenZL: A Graph-Based Model for Compression, section 6.5 and Table 5",
+     "url": "https://arxiv.org/pdf/2510.03203",
+     "quote": "As expected, training does not improve the results and the compressor simply uses zstd-6 (table 5).",
+     "opened": true,
+     "relevance": "PDF content streams and DOCX XML are mostly text-like. Adopting OpenZL alone will not shrink them, so gains must come from a real tokenizer or parser, dictionaries or cross-stream dedup.",
+     "conditions": "First 10^7 bytes of enwik (XML dump of English Wikipedia), AMD Threadripper PRO 3995WX, Precision Boost disabled, GCC 14, Fedora 41.",
+     "year": "2025"
+    },
+    {
+     "claim": "NEGATIVE: parsing cost can destroy decode speed for text formats. On the ppmf_person CSV, OpenZL wins on ratio (117 vs 69.1 for xz-9 and 60.2 for zstd-19) but decompresses at 147 MiB/s, against 4750 for zstd-19 and 626 for xz-9.",
+     "source_title": "OpenZL: A Graph-Based Model for Compression, section 6.2.4 and Table 7",
+     "url": "https://arxiv.org/pdf/2510.03203",
+     "quote": "Decompression speed is much worse, an artifact of the extra effort spent in parsing. CSV is a particularly time-consuming format to parse; Parquet requires less effort to parse, and thus the speeds are competitive even with zstd.",
+     "opened": true,
+     "relevance": "Rebuilding XLSX or DOCX XML and PDF operators from columns would face the same penalty, and could end up slower than unzip. .air should have a speed budget per stream and a 'plain zstd' escape node.",
+     "conditions": "US Census PPMF person CSV, OpenZL compressor trained for ratio, AMD Threadripper PRO 3995WX.",
+     "year": "2025"
+    },
+    {
+     "claim": "A decoder shipped as WebAssembly inside the file solves format evolution at a measurable cost. End to end, AnyBlox-wrapped Vortex added about 5% scan latency (1% total). In microbenchmarks, native run-end decoding was about 40% faster, and the Wasm FSST string decoder lost by over 43%. Mapped files are limited to 4 GB.",
+     "source_title": "AnyBlox: A Framework for Self-Decoding Datasets (PVLDB 18(11))",
+     "url": "https://www.vldb.org/pvldb/vol18/p4017-gienieczko.pdf",
+     "quote": "The Wasm decoder loses out by over 43% on this benchmark. FSST is one of the worst cases for Wasm, because it heavily relies on 8-byte reads in its implementation, and Wasm is 32-bit, which forces it to emulate one 8-byte read with two 4-byte reads.",
+     "opened": true,
+     "relevance": "Wasm suits an optional, hash-referenced fallback for rare codecs, not the main path. LZ and match-copy kernels are the kind of 64-bit-heavy code it penalises. The paper lets hosts recognise a decoder URI and use native code instead, a pattern .air can copy.",
+     "conditions": "32-core Intel Xeon Gold 6430, 256 GB DDR5, Wasmtime/Cranelift, after two warm-up runs. FSST test: 1.7 GB of Taxpayer string columns decoding to 2.5 GB. Ligatures lost in PDF text extraction are restored in the quote.",
+     "year": "2025"
+    },
+    {
+     "claim": "F3 makes the same design bet for columnar data: Wasm decoders embedded in each file as a compatibility fallback, reported to cost kilobytes per file and 10-30% decode slowdown. Its own repository warns that it is a research prototype.",
+     "source_title": "Self-Extracting F3 (NULL BITMAP blog, quoting the F3 paper)",
+     "url": "https://buttondown.com/jaffray/archive/self-extracting-f3/",
+     "quote": "The decoding performance slowdown of Wasm is minimal (10–30%) compared to a native implementation.",
+     "opened": true,
+     "relevance": "A per-file cost in kilobytes is fine for a 50 MB PDF but bad for a 20 KB DOCX. That argues for referencing decoders by hash rather than embedding them in small files. The F3 README says 'You should not use it in production.'",
+     "conditions": "Secondary source quoting the paper. The ACM PDF returned 403, so corpus and hardware behind the 10-30% were not verified. The README was opened separately at raw.githubusercontent.com/future-file-format/F3.",
+     "year": "2025"
+    },
+    {
+     "claim": "Bit-exact re-expansion of the DEFLATE inside PDF, ZIP, DOCX and PNG is practical. preflate-rs stores plaintext plus corrections, with overhead of 0.01-0.08% of uncompressed size for zlib-made streams, but up to 1.51% for libdeflate and 2.70% for miniz_oxide. Unrecognised encoders still round-trip, at higher overhead.",
+     "source_title": "microsoft/preflate-rs README",
+     "url": "https://raw.githubusercontent.com/microsoft/preflate-rs/main/README.md",
+     "quote": "Since well-tuned compressors are highly predictable, these corrections are very small — typically well under 1% of the uncompressed data size.",
+     "opened": true,
+     "relevance": "This is the mandatory first node of any .air graph for PDF or OOXML, because typed modelling only works after inflating. The README describes production cloud-storage use. Its container scans ZIP, PNG and JPEG signatures and zlib headers, uses Lepton for JPEG, and does not parse PDF structure.",
+     "conditions": "Project-reported table; test corpus not stated, and no speed figures given. The container README says format version 3 rejects version 2 files, so .air must version and pin this codec for long-term readability.",
+     "year": "2026"
+    },
+    {
+     "claim": "Inflating first and then compressing harder gives large gains on already-compressed containers. silesia.zip goes from 67,633,896 to 47,122,779 bytes (69.7%) with Precomp and restores identically, while 7-Zip Ultra on the same ZIP only reaches 99.7%.",
+     "source_title": "Precomp README",
+     "url": "https://raw.githubusercontent.com/schnaader/precomp-cpp/master/README.md",
+     "quote": "Compressing with Precomp results in `silesia.pcf`. <br>Size: 47,122,779 bytes (69,7%)",
+     "opened": true,
+     "relevance": "Shows that a 'zip of a zip' can shrink about 30% losslessly, the core of the user's idea. It uses LZMA2, so the expand side is slower than ZIP. A zstd or OpenZL backend trades some of that gain for speed.",
+     "conditions": "Single file silesia.zip (mixed text, database and binary content, no JPEG-dominated content). No timings or hardware reported. It is not a PDF or Office corpus.",
+     "year": "unknown"
+    },
+    {
+     "claim": "PDF gains are content-dependent and modest once images dominate. The industry's own upgrade (a Brotli filter in PDF) yields about 85% of Flate size on text-heavy PDFs, whereas a community test on 55 files saw only 37.06 MB against 38.80 MB, about 4.5%. It is also a breaking change for older readers.",
+     "source_title": "Brotli is coming to PDF (BFO); PDF standard gets Brotli compression (heise online)",
+     "url": "https://bfo.com/blog/2026/08/15/brotli_is_coming_to_pdf/",
+     "quote": "In testing we're seeing text-heavy PDF files compressed with Brotli are roughly 85% of the size of the same file compressed with Flate.",
+     "opened": true,
+     "relevance": "Gives a realistic expectation: about 15% on text-heavy PDFs from an entropy-coder swap alone, and near 5% on mixed sets. Brotli-in-PDF rewrites the file, so it is not bit-exact, which leaves a niche for .air. It also shows that a new filter faces viewer lag, while an outer wrapper restoring the original avoids it.",
+     "conditions": "BFO: vendor testing, corpus and level unstated. heise (https://heise.de/-11151618, opened) relays Hacker News user tests: 'For 55 test files, Brotli achieved a total size of 37.06 MB, while Deflate required 38.80 MB'. The PDF Association's own page returned 403.",
+     "year": "2026"
+    },
+    {
+     "claim": "XML-aware container grouping (XMill) shrinks data-like XML to 45-60% of gzip size by default and 35-47% with hand-tuned semantic compressors. On text-like XML it is only slightly better than gzip, and it is worse than gzip below about 20 KB.",
+     "source_title": "XMill: an Efficient Compressor for XML Data (SIGMOD 2000)",
+     "url": "https://www.csd.uoc.gr/~hy561/Data/Papers/xmill-sigmod00.pdf",
+     "quote": "A second limitation of XMill is that it wins over existing techniques only if the data set is large, typically over 20KB, because of the additional bookkeeping overhead and the fact that small data containers are poorly compressed by gzip.",
+     "opened": true,
+     "relevance": "Predicts where OOXML modelling pays: large XLSX sheet XML (data-like) yes, small DOCX or PPTX parts no. It suggests grouping similar parts across files before splitting into columns. For decompression, 'XDemill is about twice slower than gunzip.'",
+     "conditions": "Gains measured on four data-like sets (Weblog, SwissProt, TPC-D, Treebank or similar; e.g. Weblog 172 MB as XML) with year-2000 hardware and a zlib backend. The baseline is gzip, not zstd, so modern margins are untested. Whitespace is not fully preserved by default (about 4% extra when kept), which matters for bit-exactness.",
+     "year": "2000"
+    },
+    {
+     "claim": "NEGATIVE: an independent comparison of 14 compressors found XMill statistically similar to gzip, WinZip and bzip2 on a combined speed-and-ratio metric. It recommends a general-purpose compressor in most cases, and binary XML formats scored low.",
+     "source_title": "An Analysis of XML Compression Efficiency (AFIT/USAFA, arXiv 2410.07603)",
+     "url": "https://arxiv.org/pdf/2410.07603",
+     "quote": "Our results show XMill or WBXML may be useful in some instances, but a general-purpose compressor is often the best choice.",
+     "opened": true,
+     "relevance": "Warns against building a complex XML codec first. Start with inflate, sort and group OOXML parts, then zstd with a dictionary. Add XML column splitting only for large sheets, and only where measured to win.",
+     "conditions": "Custom XML corpus, ANOVA on a combined efficiency metric. The tools are mid-2000s versions; arXiv posting is 2024. zstd and brotli were not tested.",
+     "year": "2024"
+    },
+    {
+     "claim": "Trained dictionaries fix the small-file problem. About 1,000 GitHub user JSON records (850 KB) drop from just over 300 KB with per-file gzip or zstd to 122 KB with a 64 KB pre-shared zstd dictionary, moving the ratio from 2.8x to 6.9x. The cost is that both sides must hold the exact same dictionary.",
+     "source_title": "Smaller and faster data compression with Zstandard (Engineering at Meta)",
+     "url": "https://engineering.fb.com/2016/08/31/core-infra/smaller-and-faster-data-compression-with-zstandard/",
+     "quote": "But if we create a one-time, pre-shared dictionary, with zstd the size drops to 122 KB — taking the original compression ratio from 2.8x to 6.9.",
+     "opened": true,
+     "relevance": "OOXML boilerplate (themes, styles, content types) and PDF operators or producer templates are ideal dictionary material. A dictionary ID acts as a small 'receiver already has this' mechanism for the transfer layer. Dictionaries must be versioned, content-hashed and self-fetchable or bundled.",
+     "conditions": "982 JSON files, dictionary 65,599 bytes and not counted in the 122 KB. It appears to be trained and tested on the same files, so the result is optimistic. The zstd README says gains are 'mostly effective in the first few KB' and 'there is no universal dictionary'.",
+     "year": "2016"
+    }
+   ],
+   "summary": "Verdict: this is feasible as a bit-exact wrapper that shrinks files for sharing and re-expands them on open. The gains come from undoing DEFLATE and exploiting structure, not from a better entropy coder alone.\n\n**What works**\n1. Inflate the hidden DEFLATE streams bit-exactly. preflate-rs reports 0.01-0.08% correction overhead for zlib-made streams, and up to 2.7% for some other encoders. Precomp cut silesia.zip to 69.7% of its size, where 7-Zip Ultra reached only 99.7%.\n2. Decode with zstd. On one EPYC core zstd -1 decodes at 1351 MB/s, against 314 MB/s for zlib -6. A modern DEFLATE decoder (libdeflate) already reaches 820 MB/s, so the honest gain is about 1.6x, not 4x.\n3. Use typed streams for tabular or binary parts. On one structured file OpenZL beat xz -9 on ratio while decoding about 27x faster.\n4. Use pre-shared dictionaries for small files. One JSON test went from 2.8x to 6.9x.\n\n**What does not work**\n- OpenZL falls back to plain zstd on text and XML prose, which is most of what a PDF content stream or DOCX contains.\n- Parsing-heavy graphs can decode far slower than zstd (147 vs 4750 MiB/s on one CSV).\n- XML column-splitting loses to gzip below about 20 KB, and an independent study found general-purpose tools usually the best choice.\n- Text-heavy PDFs gain roughly 15% from replacing Flate with Brotli. A mixed 55-file community test gained about 4.5%.\n\n**What universal decoders imply for the .air container (my synthesis, not measured)**\n- Give each chunk its own small decode graph built from a fixed, versioned set of native codecs: inflate-with-corrections, JPEG recompression, split/transpose/delta/tokenize, dictionary reference, zstd, raw. PDF and Office improvements can then ship on the encoder side without breaking old readers.\n- Keep Wasm decoders as an optional fallback referenced by hash. They cost roughly 5% on a full scan but over 40% on some string kernels, and AnyBlox is capped at 4 GB per mapped file.\n- Always include a plain-zstd or raw escape, chosen by a measured size and speed budget, so .air is never much worse than zstd.\n- Bound graph depth, output size and memory, since the decoder will read untrusted files.\n- Pin the reconstruction codec version. preflate-rs container version 3 already rejects version 2 files.\n\n**Transfer layer**\n- A transcoding example favours light levels on slower links. For a 7.7 MB zip on an assumed 30 Mb/s uplink, transcode plus transfer was 1.70 s with zstd -3, 2.28 s with zstd -7 and 2.05 s for sending the original (https://nickb-dev.pages.dev/blog/there-and-back-again-with-zstd-zips, opened; one game save, not an Office file).\n- zstd itself has no random access: RFC 8878 states the format 'does not attempt to allow random access to compressed data'. The container must supply independent chunks and an index. One single-author preprint (arXiv 2609.16731) measured the cost of 16 KiB units with seekable zstd at 6.57% on a human-genome file.\n\n**Not covered well:** BtrBlocks and FSST were opened but not listed as findings, because they target database columns. BtrBlocks decompressed 3.8x faster than Parquet+Zstd, though Parquet+Zstd had the better ratio. FSST averaged a 2.28x compression factor against 1.70x for LZ4 on database text, with per-string random access. Both are relevant only to large XLSX sheets.",
+   "open_questions": [
+    "How much does a real corpus of PDF, DOCX, XLSX and PPTX files shrink with inflate-plus-corrections and then zstd, bit-exact? I found no published study; AirOne must measure it, split by image-heavy and text-heavy files.",
+    "How fast is preflate-style DEFLATE reconstruction? It must replay the original compressor, so it may be slower than ordinary unzip and could break the 'faster than ZIP' goal. The preflate-rs README gives no speed numbers, and the older C++ preflate README calls itself 'quite slow'.",
+    "Which programs produce the DEFLATE in real PDFs and Office files, and how large are corrections for encoders not on the supported list?",
+    "Can a PDF content-stream tokenizer (operators, coordinates, text split into separate streams) beat zstd with a dictionary at usable decode speed? I found no peer-reviewed PDF-specific lossless result, and nothing on compressing embedded fonts or xref tables losslessly.",
+    "Should .air build on OpenZL directly or use its own small graph format? This needs checking of OpenZL's wire-format stability guarantees, Python bindings and resource limits. A single search found no security advisories or independent benchmarks.",
+    "How should dictionaries be distributed so a file stays readable years later: bundled, content-hashed and fetchable, or limited to a fixed built-in set?",
+    "What are F3's exact embedded decoder size and slowdown conditions? The paper was not accessible here, so the 10-30% figure is second-hand.",
+    "Will native Brotli in PDF reduce the benefit of .air for new PDFs? Those streams would also need a bit-exact Brotli reconstruction codec, and I found none."
+   ],
+   "verdicts": [
+    {
+     "claim": "1. lzbench: zlib 1.3.2 -6 314 MB/s, libdeflate 1.26 -6 820 MB/s, zstd 1.5.7 -1 1351 MB/s, lz4 3832 MB/s; zstd about 4x stock zlib but only about 1.6x a modern DEFLATE decoder.",
+     "verdict": "confirmed",
+     "reason": "All rows match the README exactly, as do the conditions (single thread, EPYC 9555P at 3.20 GHz, turbo off, gcc 15.2.0, Ubuntu 26.04, silesia.tar 211,947,520 bytes). Ratios compute to 4.30x and 1.65x. zstd -5 at 1172 MB/s and 29.60% is also right. Caveats: this is in-memory decode of one large tar, so per-file overhead on small ZIP members is not measured. The same README lists zlib 1.4 and zstd 1.6.0 as current, so the benchmarked versions are already superseded.",
+     "url": "https://raw.githubusercontent.com/inikep/lzbench/master/README.md"
+    },
+    {
+     "claim": "2. zstd README: zstd -1 2.896 at 1550 MB/s, zlib -1 2.743 at 390, lz4 2.101 at 3850; decode speed roughly constant across levels, so the sender can spend more effort without slowing the receiver.",
+     "verdict": "confirmed",
+     "reason": "Numbers, quote and conditions match. 'Roughly constant' is the vendor's wording and is approximate. In the independent lzbench 2.4 table (opened) zstd 1.5.7 decodes at 1351 MB/s at -1, 1172 at -5, 1345 at -15 and 1087 at -22, a drop of about 20% at the extreme level. Say 'with little slowdown' rather than 'without slowing'.",
+     "url": "https://raw.githubusercontent.com/facebook/zstd/dev/README.md"
+    },
+    {
+     "claim": "3. OpenZL splits a compressor into a graph of small codecs; each frame chunk carries its resolved decode graph, so one universal decoder reads every configuration with no side information.",
+     "verdict": "confirmed",
+     "reason": "The quote is in section 5.3 of arXiv 2510.03203 (v2, 30 Oct 2025). The abstract says any configuration 'can be decompressed by a universal decoder'. The caveat is also supported: the frame header 'declares the format version and capability requirements, that the decoder can check against its profile'. So 'every configuration' holds only within the decoder's supported format version and codec set.",
+     "url": "https://arxiv.org/pdf/2510.03203"
+    },
+    {
+     "claim": "4. On well-structured binary data, format-awareness beats general compressors on size and speed at once (sao: OpenZL x2.06 at 340/1200 MB/s; xz -9 x1.64 at 3.5/45; zstd -3 x1.31 at 220/850).",
+     "verdict": "corrected",
+     "reason": "The sao numbers and conditions (M1, clang-17) are exact, but the general statement rests on one file and the OpenZL paper's own Table 7 contradicts it. With ratio-trained compressors OpenZL wins on ratio but often loses on speed. tlc_canonical: 197 vs 286 MiB/s compress and 1180 vs 1430 MiB/s decompress (zstd-3, zstd-19). era5_snow: decompress 2160 vs 3370 for zstd-19, compress 250 vs 1160 for zstd-3. binance: compress 53.7 vs 124 for zstd-3.",
+     "corrected_claim": "On the single 'sao' star-catalogue file, OpenZL beats zstd -3 and xz -9 on ratio and both speeds (x2.06, 340/1200 MB/s; M1, clang-17; vendor-run). Across the paper's numeric and columnar datasets, ratio-trained OpenZL consistently wins on ratio, but it does not consistently beat zstd on speed: it is slower to compress than zstd-3 on several sets and slower to decompress on some (tlc, era5_snow).",
+     "url": "https://engineering.fb.com/2025/10/06/developer-tools/openzl-open-source-format-aware-compression-framework/"
+    },
+    {
+     "claim": "5. NEGATIVE: OpenZL gives essentially no gain on text/XML prose; on enwik7 it falls back to zstd-6 (3.04 vs 3.58 zstd-19, 3.68 xz-9), while xwrt reaches 4.86 at under 1 MB/s.",
+     "verdict": "confirmed",
+     "reason": "Table 5 matches: OpenZL 3.04, zstd-19 3.58, xz-9 3.68, xwrt 4.86 at 0.850 compress and 0.811 decompress MB/s. The section is titled 'A Case Study Where OpenZL Performs Poorly'. The authors blame the current codec library ('not currently optimized for human text') and are optimistic about porting text codecs, so this is a present limitation, not a fundamental one. Extending it to PDF content streams or OOXML markup is inference; those are more repetitive than Wikipedia prose and were not tested.",
+     "url": "https://arxiv.org/pdf/2510.03203"
+    },
+    {
+     "claim": "6. NEGATIVE: on ppmf_person CSV OpenZL wins on ratio (117 vs 69.1 xz-9, 60.2 zstd-19) but decompresses at 147 MiB/s vs 4750 zstd-19 and 626 xz-9.",
+     "verdict": "confirmed",
+     "reason": "Table 7 gives ratio 117/69.1/60.2 and decompression 147/626/4750 MiB/s, and the quote is in the text. The effect repeats on the other CSV sets: ppmf_unit 121 vs 6170, psam_p 49.4 vs 969, psam_h 54.95 vs 1020 MiB/s (OpenZL vs zstd-19). The baseline speed is inflated by extreme redundancy (ratio about 60x), so the gap would be narrower on ordinary XML; psam at ratio 6-8 still shows about a 19x gap.",
+     "url": "https://arxiv.org/pdf/2510.03203"
+    },
+    {
+     "claim": "7. AnyBlox Wasm decoders: about 5% scan latency (1% total) for Vortex; native run-end decoding about 40% faster; Wasm FSST loses by over 43%; mapped files limited to 4 GB.",
+     "verdict": "confirmed",
+     "reason": "All four figures are in the paper (PVLDB 18(11), p. 4017), along with the hardware, the two warm-up runs and the 1.7 GB to 2.5 GB FSST test. The well-known-URI native fallback is also described. Nuances: the authors say the 1% total is 'within measurement noise'. The 40% holds for scalar and for SSE2 vs Wasm V128, while native AVX2/AVX512 'outclass' Wasm further. The authors state that microbenchmark gaps do not translate into equal end-to-end slowdowns when other overheads dominate. No general LZ codec penalty was derived from this.",
+     "url": "https://www.vldb.org/pvldb/vol18/p4017-gienieczko.pdf"
+    },
+    {
+     "claim": "8. F3 embeds Wasm decoders in each file as a compatibility fallback, reported to cost kilobytes per file and 10-30% decode slowdown; the repo warns it is a research prototype.",
+     "verdict": "confirmed",
+     "reason": "The blog contains the 10-30% quote and quotes the abstract: 'Embedding the decoders in each file requires minimal storage (kilobytes)'. The F3 README says 'research prototype' and 'You should not use it in production'. The primary paper (10.1145/3749163) returned 403 to me too, so the 10-30% stays second-hand, with unknown workload and hardware. Keep that label, and note AnyBlox measured a worse case (over 43%).",
+     "url": "https://buttondown.com/jaffray/archive/self-extracting-f3/"
+    },
+    {
+     "claim": "9. preflate-rs bit-exact DEFLATE re-expansion: overhead 0.01-0.08% for zlib-made streams, up to 1.51% libdeflate and 2.70% miniz_oxide; unrecognised encoders still round-trip at higher overhead.",
+     "verdict": "confirmed",
+     "reason": "The table and quotes match. Production cloud-storage use, the ZIP/PNG/JPEG and zlib-header scanning, Lepton, and version 3 rejecting version 2 are all in the READMEs. Omissions that matter for design: zlib-ng reaches 1.07% and its level 9 is unsupported (N/A). By default, DEFLATE streams above 64 MB pass through as literals, and plaintext is capped at 128 MB per chunk. The README gives no speed figures. Reconstruction replays the compressor's matching decisions, so 'practical' is not evidence that it is faster than unzip. 'Does not parse PDF structure' is inferred from PDF not being mentioned.",
+     "url": "https://raw.githubusercontent.com/microsoft/preflate-rs/main/README.md"
+    },
+    {
+     "claim": "10. Precomp takes silesia.zip from 67,633,896 to 47,122,779 bytes (69.7%) and restores identically; 7-Zip Ultra on the same ZIP reaches only 99.7%.",
+     "verdict": "confirmed",
+     "reason": "All sizes and percentages match the README usage table, including the identical 'diff -s' result. The caveats given (LZMA2 backend, no timings, one mixed-content ZIP) are right. The README lists copyright 2006-2021, so the material is about 2021 or earlier. The saving applies to a ZIP of highly compressible data and should not be presented as typical for PDF or Office files with images.",
+     "url": "https://raw.githubusercontent.com/schnaader/precomp-cpp/master/README.md"
+    },
+    {
+     "claim": "11. PDF gains are content-dependent and modest once images dominate: Brotli filter gives about 85% of Flate size on text-heavy PDFs, whereas a community test on 55 files saw only 37.06 MB vs 38.80 MB, about 4.5%; it is a breaking change for older readers.",
+     "verdict": "corrected",
+     "reason": "The BFO 85% quote and the breaking-change point are right. The 4.5% comparison is misread. I opened the Hacker News thread heise relays (item 46717507, comments 46722044 and 46726583). The tester ran 'brotli -9', 'gzip -9', 'xz -9' and 'zstd --ultra -22' over 55 whole, already-Flate-compressed PDFs from a downloads folder. Results: none 47.81M, zstd 37.92M, xz 37.96M, gzip 38.80M, brotli 37.06M. So 38.80 is an outer gzip of the PDFs, not the original Flate PDFs, and no Brotli filter was placed inside a PDF. No source says images dominated that set. heise's own headline figure, an average 20% reduction from the PDF Association, was left out. The conclusion 'near 5% on mixed sets' from a coder swap is unsupported.",
+     "corrected_claim": "A Brotli filter inside PDF is reported at roughly 85% of Flate size on text-heavy PDFs (BFO, vendor test, corpus unstated) and about 20% smaller on average according to the PDF Association as relayed by heise; it breaks older readers. Separately, one Hacker News user's wrapper test on 55 already-compressed personal PDFs (47.81 MB) gave 38.80 MB with gzip -9, 37.96 MB with xz -9, 37.92 MB with zstd -22 and 37.06 MB with brotli -9. That is 19-22% smaller without opening the inner streams, with only about 4.5% between brotli and gzip as outer wrappers. It is anecdotal and does not measure Brotli-in-PDF.",
+     "url": "https://hn.algolia.com/api/v1/items/46717507"
+    },
+    {
+     "claim": "12. XMill shrinks data-like XML to 45-60% of gzip size by default and 35-47% with hand-tuned semantic compressors; only slightly better on text-like XML; worse than gzip below about 20 KB. (Relevance: 'XDemill is about twice slower than gunzip.')",
+     "verdict": "corrected",
+     "reason": "The size figures, the 20 KB crossover and the quote are correct. The four data-like sets are Weblog, SwissProt, Treebank and TPC-D. Two conditions are wrong or incomplete. (a) The decompression quote is cut out of context: the paper says that for complete decompression written to a file 'XDemill's speed is comparable to gunzip'. The 'twice slower' figure applies only when the output step is removed. (b) The headline ratios assume whitespace is ignored ('In the rest of the paper we will assume that white spaces are ignored'). Preserving it costs about 4% typically but 30% on Treebank.",
+     "corrected_claim": "With whitespace discarded, XMill shrank four data-like XML sets (Weblog, SwissProt, Treebank, TPC-D) to 45-60% of gzip size by default and 35-47% with hand-chosen semantic compressors. It was only slightly better on text-like XML and worse than gzip below about 20 KB. Preserving whitespace adds about 4% (30% on Treebank), so the published ratios are not bit-exact results. Full decompression to a file was comparable to gunzip; it was about twice slower only for on-the-fly decompression without the output step.",
+     "url": "https://www.csd.uoc.gr/~hy561/Data/Papers/xmill-sigmod00.pdf"
+    },
+    {
+     "claim": "13. NEGATIVE: independent comparison of 14 compressors found XMill statistically similar to gzip, WinZip and bzip2 on a combined speed-and-ratio metric; it recommends a general-purpose compressor in most cases; binary XML formats scored low. (year 2024)",
+     "verdict": "corrected",
+     "reason": "The quote and the statistical grouping are correct, but the claim is one-sided and the year misleads. The paper is from ExpCS, 13-14 June 2007, San Diego (DOI 10.1145/1281700.1281707); 2024 is only the arXiv posting. XMill had the highest mean score (18.787 vs GZIP 18.644, WinZip 18.614, BZIP2 18.407), and the authors 'conclude XMill offers the best combined efficiency', although not significantly. The binary formats scored low overall, but WBXML had higher efficiency on files under about 6 KB, and the conclusion says binary formats are 'best applied to small files'. The metric uses compression time, not decompression time.",
+     "corrected_claim": "A 2007 study (ExpCS '07, posted to arXiv in 2024) of 14 compressors on 44 XML files found XMill had the best mean combined efficiency (ratio plus compression time) but was statistically indistinguishable from gzip, WinZip and bzip2. It recommends a general-purpose compressor in most instances. Binary XML formats scored low overall, though WBXML did well on files under about 6 KB. Decompression speed, zstd and brotli were not assessed.",
+     "url": "https://arxiv.org/pdf/2410.07603"
+    },
+    {
+     "claim": "14. Trained dictionaries: about 1,000 GitHub user JSON records (850 KB) drop from just over 300 KB per-file gzip/zstd to 122 KB with a 64 KB pre-shared zstd dictionary (2.8x to 6.9x); both sides must hold the same dictionary.",
+     "verdict": "confirmed",
+     "reason": "The quote and console log match: 982 files, dictionary 65,599 bytes, 846K to 122K. The log shows training with '-r .' and then compressing the same directory, so the train-on-test caveat is right. The README quotes ('mostly effective in the first few KB', 'no universal dictionary') are present. Useful addition: counting the dictionary once, the total is about 186 KB, or roughly 4.5x, so the 6.9x applies only when the receiver already has the dictionary.",
+     "url": "https://engineering.fb.com/2016/08/31/core-infra/smaller-and-faster-data-compression-with-zstandard/"
+    }
+   ]
+  },
+  {
+   "facet": "neural",
+   "findings": [
+    {
+     "claim": "The fairest recent head-to-head (Nov 2026): an optimised 0.5B-parameter LLM codec decodes English wiki text at 43.2 KB/s on a datacentre H100, against zstd-19 at 1246 MB/s and xz-9 at 106.7 MB/s on the same files. That is about 29,000x slower than zstd-19 (my division). In return it reaches 0.88 bits/byte, versus 2.46 for zstd-19 and 2.41 for xz-9 (2.7x smaller than xz).",
+     "source_title": "The Invocation Bottleneck in LLM-Based Lossless Compression: What Can Be Removed and What Must Be Traded",
+     "url": "https://arxiv.org/abs/2611.05871",
+     "quote": "Decode throughput, however, is 43.2 KB/s against xz-9's 106.7 MB/s, more than three orders of magnitude lower.",
+     "year": "2026",
+     "conditions": "Single NVIDIA H100 80GB; Qwen2.5-0.5B-Instruct FP16; batch 256 streams; 10 files of ~1 MB Simple English Wikipedia. The model is NOT counted in the compressed size. Source-code corpus: 39.9 KB/s decode, 0.58 bpb, vs xz-9 1.38 bpb. Table 1 row: 'zstd-19 4.5 MB/s 1246.0 MB/s 2.46'.",
+     "opened": true,
+     "relevance": "Rules out an LLM as the default codec for a format that must beat ZIP on speed. It also shows the possible size win, on plain text only."
+    },
+    {
+     "claim": "Random access and streaming, both wanted for .air, are the LLM codec's worst case. With a single stream it decodes at only 1.5 KB/s even with 6-token prediction. Six-token prediction also doubles the output size on wiki text and triples it on code.",
+     "source_title": "The Invocation Bottleneck in LLM-Based Lossless Compression: What Can Be Removed and What Must Be Traded",
+     "url": "https://arxiv.org/abs/2611.05871",
+     "quote": "absolute single-stream throughput remains low (1.5 KB/s at B=1, n=6), which bounds the latency-sensitive use cases LLM-based compression can serve at this model scale",
+     "year": "2026",
+     "conditions": "H100, Qwen2.5-0.5B FP16, batch 1, one representative wiki file. At batch 256, going from n=1 to n=6 raises wiki bpb from 0.88 to 1.78 and code bpb from 0.58 to 1.76, worse than xz-9 on code.",
+     "opened": true,
+     "relevance": "High LLM throughput depends on hundreds of parallel streams. Opening one page or one ZIP member cannot use that parallelism."
+    },
+    {
+     "claim": "An independent systems study (Oct 2026) agrees. On an A100, its LLM pipeline runs at about 0.035 MB/s on text8 with ratio 7.10, while zstd does 586.70 MB/s at ratio 3.06. Its best recorded speed is 181 KB/s. vLLM and TensorRT-LLM did not beat plain Hugging Face Transformers for this workload.",
+     "source_title": "High-Throughput LLM-Based Compression and What It Takes: A Systems Study of Inference Engines and Entropy Coding Optimizations",
+     "url": "https://arxiv.org/abs/2610.17586",
+     "quote": "LLM-based compression remains several orders of magnitude slower than LZ4 and zstd, making it impractical for latency-sensitive or high-throughput workloads.",
+     "year": "2026",
+     "conditions": "A100 40GB, Qwen2.5-0.5B, batch 256, context 256, text8 100 MiB; figures are COMPRESSION throughput, mostly single-run. zstd level not stated in the table. The paper is internally inconsistent: Tables 6-7 show 0.48 MB/s and Table 5 shows 0.0054 MB/s for text8, so treat its absolute speeds as rough.",
+     "opened": true,
+     "relevance": "Second source for tens to low hundreds of KB/s on a datacentre GPU. Existing inference servers do not fix the speed problem."
+    },
+    {
+     "claim": "Bit-exact decoding across devices fails by default. Files encoded with LLM plus ordinary arithmetic coding on an M4 Pro MacBook could not be decoded on an M2 Pro MacBook: zero files succeeded, usually breaking within 5 tokens. A mismatch-tolerant coder (PMATIC) decoded everything at tolerance 0.03 or higher, at some cost in size. LLM inference on the laptop averaged 24.92 ms per token, about 40 tokens/s (my conversion).",
+     "source_title": "Efficient Mismatch-Tolerant Coding for Model-Driven Compression",
+     "url": "https://arxiv.org/abs/2612.14170",
+     "quote": "standard arithmetic coding failed to correctly decode any files, and almost always failed within the first 5 tokens",
+     "year": "2026",
+     "conditions": "ICML 2026. Quantised 7-8B models (Llama 3.1 8B 4-bit; Mistral 7B and Qwen2.5 7B 3-bit) via llama-cpp-python on Apple Metal; Wikipedia articles and book sections of 5,120 bytes. The library version also differed between machines (0.3.16 vs 0.2.88), so hardware is not the only variable. The guarantee holds only if the logit mismatch stays within the chosen bound.",
+     "opened": true,
+     "relevance": "The key correctness risk for sharing. The receiver's device is unknown, so a float-based neural decoder can silently make a file unrecoverable."
+    },
+    {
+     "claim": "The same failure occurs between NVIDIA GPUs. A file encoded in batches on an L4 failed at token 12 when decoded serially on an RTX 3090. Rounding logits to 3 decimals fixed that one test. The system took about 22 minutes for 150 KB, roughly 2600x slower than zstd.",
+     "source_title": "Investigating the Fundamental Limit: A Feasibility Study of Hybrid-Neural Archival",
+     "url": "https://arxiv.org/abs/2603.25526",
+     "quote": "Without quantization, the arithmetic decoder failed at token 12, citing a probability interval mismatch",
+     "year": "2026",
+     "conditions": "Llama-3-8B-Instruct FP16, Alice in Wonderland (~151 KB), cloud L4 to local RTX 3090, zstd v1.5.5. The fix was tested on one file and one GPU pair. Rounding has no worst-case guarantee, because values near a rounding boundary can still differ (my caveat).",
+     "opened": true,
+     "relevance": "The paper calls its rounding approach 'hardware-agnostic', but the evidence is thin. A file format needs integer arithmetic or a verify-and-fallback step."
+    },
+    {
+     "claim": "Routing by content beats applying an LLM to everything. On the Excel file kennedy.xls, LLMZip needed 36.17 hours for a 12.41x ratio, while zstd reached 15.88x in 0.40 s. On the fax image ptt5 it was 17.33 h for 7.75x, versus 0.29 s for 11.76x.",
+     "source_title": "Investigating the Fundamental Limit: A Feasibility Study of Hybrid-Neural Archival",
+     "url": "https://arxiv.org/abs/2603.25526",
+     "quote": "applying neural intelligence blindly to all data types is not only inefficient but detrimental to performance",
+     "year": "2026",
+     "conditions": "Canterbury Corpus (kennedy.xls 1,029,744 B; ptt5 513,216 B). Zstd-19 on CPU vs an LLMZip baseline; RTX 3090 workstation for the primary benchmarks. The text ratios (20.5x on Alice) are inflated by memorisation; on unseen Dec 2025 news it was 10.73x vs 3.10x for zstd-19.",
+     "opened": true,
+     "relevance": "Direct negative evidence for office-type files, and support for a cheap probe (zstd-1) that picks a codec per block inside .air."
+    },
+    {
+     "claim": "The shared model can outweigh any saving. On 1 GB of enwik9, Llama 2 7B compresses to 8.9% of the original, but to 1408.9% once its weights are counted; gzip is 32.3%. On random (incompressible) data the LLMs expand the file, to between 100.8% and 108.8%.",
+     "source_title": "Language Modeling Is Compression",
+     "url": "https://arxiv.org/abs/2309.10668",
+     "quote": "In contrast, language models suffer a huge loss in compression rate due to their large size, which cannot be offset when compressing only 1GB of data.",
+     "year": "2024",
+     "conditions": "ICLR 2024, Table 1. Weights counted at 2 bytes per parameter; LLMs use 2048-byte chunks, the gzip figure is unchunked. Unchunked LZMA2 is 23.0%. With chunking, gzip rises to 48.1%.",
+     "opened": true,
+     "relevance": "Deflate and JPEG streams inside PDF, ZIP and DOCX look near-random to an LLM. They must be unpacked first, or the neural model gains nothing."
+    },
+    {
+     "claim": "The smallest widely used shared LLM still means a receiver download of about 1 GB: Qwen2.5-0.5B's weight file is 988,097,824 bytes. Using the measured 0.88 vs 2.46 bpb (LLM vs zstd-19), a receiver would need about 5 GB of plain English text before the download pays for itself (my calculation).",
+     "source_title": "Hugging Face file listing for Qwen/Qwen2.5-0.5B",
+     "url": "https://huggingface.co/api/models/Qwen/Qwen2.5-0.5B/tree/main",
+     "quote": "\"size\":988097824,\"lfs\":{\"oid\":\"88c142557820ccad55bb59756bfcfcf891de9cc6202816bd346445188a0ed342\"",
+     "year": "2024",
+     "conditions": "FP16 safetensors, base model. Break-even = 988 MB / ((2.46 - 0.88)/8). The bpb values come from arXiv 2611.05871, which used the Instruct variant on wiki text. Quantisation would shrink the download but changes the predictions.",
+     "opened": true,
+     "relevance": "The 'receiver already has the model' idea only works if the model is tiny or already on the device, and every sender and receiver must pin the exact same version forever."
+    },
+    {
+     "claim": "The best phone result found uses a very small model. L3TC (RWKV) decodes at 1.30 MB/s with 200K parameters or 980 KB/s with 800K on an iPhone 12 Neural Engine. On enwik9 the 800K model reaches 17.72% including model size, vs 21.62% for zstd -22 ultra and 32.26% for gzip. On the iPhone CPU with batch 1, speed drops to 27 KB/s.",
+     "source_title": "L3TC: Leveraging RWKV for Learned Lossless Low-Complexity Text Compression",
+     "url": "https://arxiv.org/abs/2412.16642",
+     "quote": "Our proposed methods L3TC are the fastest, reaching decoding speeds up to 1.30 MB/s on mobile devices.",
+     "year": "2024",
+     "conditions": "Batch 256 on the Neural Engine, 2048-byte chunks. Trained on enwik8 and tested on enwik9, which contains enwik8, so results favour it; no general-document test. Speed is derived from batch inference time, not a full file decode. Table 5 also lists Llama2-7B (LLMZip) at 280 B/s and ts_zip at 180 KB/s, both on an A100.",
+     "opened": true,
+     "relevance": "The realistic ceiling for a neural text mode on phones: about 1 MB/s for a modest gain over strong zstd, on English wiki-like text only."
+    },
+    {
+     "claim": "General-purpose neural compressors that need no pre-shared model are still slow. FADE (ACL 2026) claims state of the art at 4,347 KB/min, about 72 KB/s, on one RTX 4090. TRACE measured 2,438 KB/min in the same test. On the mixed-type Silesia corpus, FADE's ratio is 5.400, vs 4.352 for 7z and 4.008 for zstd.",
+     "source_title": "Efficient Learned Data Compression via Dual-Stream Feature Decoupling (FADE)",
+     "url": "https://aclanthology.org/2026.acl-long.324.pdf",
+     "quote": "FADE achieves the highest total throughput of 4347 KB/min, outperforming baselines by margins ranging from 25.6% to 525.5%.",
+     "year": "2026",
+     "conditions": "Single RTX 4090, AMD EPYC 7402, batch 512, Silesia (202 MB). Peak in the batch sweep is 11,216 KB/min at batch 8192. The decoder also runs backpropagation, so receivers need a comparable GPU. zstd level not stated in the pages read.",
+     "opened": true,
+     "relevance": "This avoids shipping a model and handles mixed binary data (about 19% smaller than 7z, my calculation), but a 100 MB file would take roughly 23 minutes to open on a 4090."
+    },
+    {
+     "claim": "TRACE's original paper reports 952.3 kb/min on an RTX 2080-class GPU, versus 191 MB/min for zstd-19 and 1851 MB/min for gzip. Outside text the gains are smaller: a disk backup compresses 1.78x with TRACE, 1.56x with 7z and 1.36x with zstd-19.",
+     "source_title": "A Fast Transformer-based General-Purpose Lossless Compressor (TRACE)",
+     "url": "https://arxiv.org/abs/2203.16114",
+     "quote": "TRACE 952.3 kb/min",
+     "year": "2022",
+     "conditions": "WWW 2022; 11GB RTX 2080-class GPU (paper says both 2080 and 2080Ti); compression speed, unit written 'kb/min' (its 60-75 KB/s model-throughput tables suggest kilobytes per minute is not end-to-end consistent, so treat as approximate). TRACE lost to DZip on Silesia (4.63 vs 4.78).",
+     "opened": true,
+     "relevance": "Shows 'fast' neural compression was about 16 KB/s in 2022, and that gains shrink on the kind of mixed binary data people share."
+    },
+    {
+     "claim": "Maximum-compression programs run at a few KB/s in both directions. NNCP v3.2 shrinks enwik9 to 106.6 MB at 241,871 ns/byte and cmix v21 to 108.0 MB at 622,949 ns/byte: about 4.1 KB/s and 1.6 KB/s, or 2.8 and 7.2 days per GB (my conversion). zstd 0.6.0 -22 decodes at 2.2 ns/byte, for 215.7 MB.",
+     "source_title": "Large Text Compression Benchmark (Matt Mahoney)",
+     "url": "https://www.mattmahoney.net/dc/text.html",
+     "quote": "nncp v3.2 14,915,298 106,632,363 628,955 xd 107,261,318 241871 238670 7600 Tr 88",
+     "year": "2026",
+     "conditions": "enwik9, 1 GB English Wikipedia XML. NNCP on a Xeon E3-1230 v6 with RTX 3090; cmix on an i7-7700K with ~31 GB RAM; zstd on an i7-3930K. Hardware differs per row. Newer 2026 entries reach 87.9 MB, but are tuned to this one file and still take over 100,000 ns/byte.",
+     "opened": true,
+     "relevance": "The ratio frontier is not usable for sharing: decoding takes as long as encoding. It is useful only as an upper bound when judging .air ratios."
+    },
+    {
+     "claim": "ts_zip shows that cross-device reproducibility is achievable with a purpose-built deterministic inference engine, and is the most practical LLM compressor found. It still needs a GPU, tops out at 1 MB/s on an RTX 4090, handles text only, and does not promise format stability.",
+     "source_title": "ts_zip: Text Compression using Large Language Models (Fabrice Bellard)",
+     "url": "https://bellard.org/ts_zip/",
+     "quote": "Only text files are supported. Binary files won't be compressed much.",
+     "year": "2024",
+     "conditions": "RWKV 169M v4, 8-bit weights, BF16 evaluation; 4 GB RAM required; enwik9 1.084 bpb vs xz 1.707. The author states the result 'does not depend on the exact GPU or CPU model nor on the number of configured threads'; I found no independent test. L3TC measured it at 180 KB/s on an A100.",
+     "opened": true,
+     "relevance": "Existence proof for a deterministic neural decoder, plus a direct statement that it does little for PDF, ZIP or JPEG bytes."
+    },
+    {
+     "claim": "The most promising neural design for .air is a tiny integer-only decoder for image pixels. PerLIC-S (11.5k parameters, 8-bit) is 8.4% smaller than JPEG XL and decodes in 56 ms per image vs 55 ms on 8 CPU cores, with bit-exact output tested on 5 CPU models including Apple ARM and 5 GPU models.",
+     "source_title": "PerLIC: Learned Lossless Compression with Small Integer CPU Decoders",
+     "url": "https://arxiv.org/abs/2611.37389",
+     "quote": "Every stream decodes bit-exactly, and tested subsets also do so on 5 CPU models, including Apple ARM, and on 5 GPU models.",
+     "year": "2026",
+     "conditions": "250 8-bit RGB images from 7 test sets; JPEG XL effort 10; AMD EPYC Zen 4 with AVX-512 VNNI. Encoding needs a GPU for that ratio (2.15 s/image on an H20); a one-thread CPU encoder without per-image adaptation takes 0.9 s and is only 3.5% smaller than JPEG XL. Slower than JPEG XL on an Apple M4 Pro (1.42x) and uses 92 MB vs 15 MB. New preprint; not independently reproduced.",
+     "opened": true,
+     "relevance": "Solves nondeterminism, model size and decode speed together. It could apply to PNG and Flate-coded images in PDFs after unpacking, though not to JPEG-coded images. The original PNG/Flate bytes must still be rebuilt separately."
+    }
+   ],
+   "summary": "Verdict: do not build .air around an LLM or transformer codec. It gives real size gains on plain text, but it is thousands of times too slow, its decoding is fragile across devices, and it helps little on the bytes that dominate PDF, ZIP and Office files.\n\n**Speed, bluntly**\n- 7B-class LLMs decode at about 280 B/s (LLMZip-style, A100).\n- An optimised 0.5B LLM decodes at 43 KB/s on an H100. zstd-19 decodes the same files at 1,246 MB/s.\n- General-purpose neural compressors with no shared model reach about 72 KB/s on an RTX 4090 (FADE, 2026).\n- NNCP and cmix run at about 4 and 1.6 KB/s.\n- The exceptions are tiny models. L3TC reaches about 1 MB/s on an iPhone 12 Neural Engine, and PerLIC matches JPEG XL decode speed on 8 server CPU cores.\n- zstd 1.5.7 level 1 decodes at 1,550 MB/s on a desktop i7-9700K (Silesia corpus, zstd homepage).\n\n**When would an LLM make sharing faster?** I calculated this from the H100 wiki numbers (0.88 vs 2.46 bits/byte, 43.2 KB/s decode). The LLM beats zstd-19 end to end only on links slower than roughly 8-13 KB/s, depending on whether decoding overlaps the download. For the 800K-parameter L3TC on an iPhone, the threshold is about 40-210 KB/s, and only on Wikipedia-like English. On ordinary Wi-Fi or 4G, the neural route makes sharing slower.\n\n**Bit-exactness.** Ordinary arithmetic coding with a floating-point LLM failed on every file between two MacBooks, and failed at token 12 between two NVIDIA GPUs. There are four known fixes:\n- integer-only networks, which is the strongest evidence for a file format\n- a purpose-built deterministic engine (ts_zip)\n- batch-invariant kernels, which still need the same GPU architecture on both sides\n- mismatch-tolerant coding, which costs some size and holds only within a set error bound\n\n**Shared model.** The smallest common LLM is a download of about 1 GB, and needs about 5 GB of plain text to pay back. Every receiver must also keep exactly the same model version.\n\n**What this suggests for .air (my inference, not a source's claim)**\n1. Use zstd-class codecs by default, after unpacking Deflate streams. Speed and deduplication should come from there.\n2. Treat \"transformer\" as re-encoding in transit, not a neural network.\n3. Probe each block cheaply and route it by content type.\n4. If a neural mode is added, make it optional and per-stream, with a tiny integer-only decoder of kilobytes, a pinned model ID, a hash check after encoding, and a classical fallback. Image pixels are the first candidate and text the second.\n5. A small shared zstd dictionary is the practical version of \"the receiver already has the model\". The zstd documentation says gains are mostly in the first few KB and that no universal dictionary exists.",
+   "open_questions": [
+    "No source opened tests a neural lossless codec on real PDF, DOCX or ZIP files after unpacking their Deflate streams. How much of a typical shared PDF is text or Flate pixels (where a model could help), and how much is JPEG and fonts?",
+    "How fast is a small neural text codec (L3TC-class, 200K-800K parameters) on ordinary laptop CPUs without a neural accelerator? The only CPU figure found is 27 KB/s on an iPhone 12 at batch 1.",
+    "Can the integer-only approach shown for images (PerLIC) be applied to text with a similar CPU decode speed? I found no published result.",
+    "Does L3TC keep its advantage over zstd -22 on non-Wikipedia text and on Indonesian? It was trained on enwik8 and tested on enwik9, which contains enwik8.",
+    "PerLIC is a one-month-old preprint. Its speed and bit-exactness claims need independent reproduction, especially on phones and on CPUs without AVX-512.",
+    "How does a small neural text model compare with a trained zstd dictionary, or with PPMd/xz, on real small documents once model size is counted? This is cheap to benchmark inside AirOne.",
+    "I read LLMZip's results only through other papers (L3TC, Hybrid-Neural Archival), not from the LLMZip paper itself.",
+    "Absolute throughput figures in arXiv 2610.17586 are inconsistent between its tables (0.035, 0.48 and 0.0054 MB/s), so its 181 KB/s headline should not be used as a design number."
+   ],
+   "verdicts": [
+    {
+     "claim": "F1: LLM codec (arXiv 2611.05871) decodes wiki text at 43.2 KB/s on an H100 vs 1246 MB/s for zstd-19 and 106.7 MB/s for xz-9; 0.88 vs 2.46 / 2.41 bpb; about 29,000x slower than zstd-19",
+     "verdict": "confirmed",
+     "reason": "I opened the PDF (v1, 4 Nov 2026). Table 1 matches every figure: MSMC+AC n=1 43.2 KB/s at 0.88 bpb; zstd-19 1246.0 MB/s at 2.46; xz-9 106.7 MB/s at 2.41; code 39.9 KB/s at 0.58 vs 1.38. The quote is accurate. 1246/0.0432 = 28,843 and 2.41/0.88 = 2.7x. The paper says it does not count the backbone or heads toward bpb. Caveats to add: (a) 'fairest' is the researcher's opinion; (b) I found no CPU model or thread count for the classical baselines; (c) losslessness is only claimed when encoder and decoder run the same kernels and the same GPU architecture; (d) 43.2 KB/s is at batch 256, and n=1 reaches 55.8 KB/s at batch 1024.",
+     "url": "https://arxiv.org/abs/2611.05871"
+    },
+    {
+     "claim": "F2: Single-stream decode is only 1.5 KB/s even with 6-token prediction, which doubles output size on wiki and triples it on code",
+     "verdict": "confirmed",
+     "reason": "Section 6.5 says 'absolute single-stream throughput remains low (1.5 KB/s at B=1, n=6)'. Section 6.2 reports a '2.0x increase in bpb on Wiki (0.88 to 1.78) and a 3.0x increase on Code (0.58 to 1.76)'. Code at n=6 (1.76) is worse than xz-9 (1.38), but wiki at n=6 (1.78) still beats xz-9 (2.41). The B=1 speed comes from one representative wiki file. The paper itself names random access and small blocks as the case where batching cannot help.",
+     "url": "https://arxiv.org/abs/2611.05871"
+    },
+    {
+     "claim": "F3: Independent A100 study (arXiv 2610.17586): about 0.035 MB/s at ratio 7.10 vs zstd 586.70 MB/s at 3.06; best speed 181 KB/s; vLLM and TensorRT-LLM did not beat Hugging Face Transformers",
+     "verdict": "corrected",
+     "corrected_claim": "On an A100 with Qwen2.5-0.5B, the study's optimised pipeline compresses text8 at about 0.035 MB/s (ratio 7.05-7.10), against 586.70 MB/s at 3.06 for zstd (level not stated). The abstract cites a 181 KB/s maximum, but the paper's own Tables 6-7 list up to 0.488 MB/s and Table 5 lists 0.0054 MB/s for the same dataset, so its absolute speeds are unreliable. In their best configurations vLLM (0.013 MB/s) and TensorRT-LLM (0.0081 MB/s) were slower than Transformers (0.034 MB/s). In the unoptimised baseline the order was reversed (vLLM 0.0031, TensorRT-LLM 0.0020, Transformers 0.0018).",
+     "reason": "The headline numbers and the quote are in the source. Two points need tightening. (1) '181 KB/s best recorded' appears in the abstract and is contradicted by 0.4879 MB/s in Table 6. (2) 'Did not beat Transformers' is not true of the baseline rows in Table 2; it holds only for the optimised or best configurations. The 7.1007 / 0.0349 row also equals the context-512 row in Table 3, so 'context 256' for that figure is doubtful. The study uses the same model as F1, so it is a different team but not a different model. Speeds are compression only.",
+     "url": "https://arxiv.org/abs/2610.17586"
+    },
+    {
+     "claim": "F4: Standard arithmetic coding across an M4 Pro and an M2 Pro MacBook decoded zero files, usually failing within 5 tokens; PMATIC decoded everything at tolerance >= 0.03 'at some cost in size'; 24.92 ms per token",
+     "verdict": "corrected",
+     "corrected_claim": "Across an M4 Pro (llama-cpp-python 0.3.16, Metal 4) and an M2 Pro (0.2.88, Metal 3), ordinary arithmetic coding decoded no files and almost always failed within 5 tokens. PMATIC decoded every file at tolerance 0.03 or higher, but its output was about 56-65% larger than plain arithmetic coding in the Mistral 7B and Qwen 2.5 7B rows of Table 1 (for example 0.1215 to 0.1982 for Mistral). LLM inference averaged 24.92 ms per token, about 40 tokens/s.",
+     "reason": "The quote, the devices, the software versions, the 0.03 threshold and 24.92 ms are all verified. The page footer reads 'Proceedings of the 43rd International Conference on Machine Learning, Seoul... 2026', so ICML 2026 is right. 'Some cost in size' understates a cost of roughly 60% at the tolerance that was actually needed. 'By default' is also broader than the evidence: one device pair, with different library and Metal versions. Runs on the same machine were identical.",
+     "url": "https://arxiv.org/abs/2612.14170"
+    },
+    {
+     "claim": "F5: Encode on an L4, decode on an RTX 3090 failed at token 12; rounding logits to 3 decimals fixed it; about 22 min for 150 KB, roughly 2600x slower than zstd",
+     "verdict": "corrected",
+     "corrected_claim": "A file encoded with batched inference on an L4 failed at token 12 when decoded with serial inference on an RTX 3090. Rounding logits to 3 decimals and computing the softmax on the CPU in float64 fixed that single test. Both the GPU and the batching mode changed, so the failure cannot be blamed on the GPU model alone. Compressing about 150 KB took about 22 minutes (about 0.11 KB/s). The paper calls this ~2600x slower than zstd, but its own Table 2 (zstd: 1,029,744 B in 0.40 s) implies about 20,000x or more.",
+     "reason": "The numbers and the quote are in the source (Sections 4.3, 4.4 and 4.6). The 2600x figure is the paper's, but it conflicts with its own data: 151 KB / 22 min is about 114 B/s, against about 2.57 MB/s for zstd on kennedy.xls, or about 22,500x. The fix was also more than rounding, because softmax and CDF were moved to the host in float64. The paper does claim to be 'hardware-agnostic' on this one file and one GPU pair, so the finding's scepticism is justified.",
+     "url": "https://arxiv.org/abs/2603.25526"
+    },
+    {
+     "claim": "F6: Routing by content beats applying an LLM to everything: kennedy.xls LLMZip 36.17 h / 12.41x vs zstd 0.40 s / 15.88x; ptt5 17.33 h / 7.75x vs 0.29 s / 11.76x",
+     "verdict": "corrected",
+     "corrected_claim": "For kennedy.xls and ptt5, routing to zstd-19 was both far faster and smaller (15.88x in 0.40 s vs 12.41x in 36.17 h; 11.76x in 0.29 s vs 7.75x in 17.33 h). Routing always saves time but does not always win on size: for the binary file 'sum', LLMZip reached 3.68x against 3.44x for the zstd route.",
+     "reason": "All the quoted figures match Table 2, and the quoted sentence is in Section 4.2. The general statement is too strong on ratio, because the 'sum' row in the same table goes the other way. Also, kennedy.xls is an old, uncompressed binary .xls file, so it is weak evidence for modern XLSX/DOCX, which are deflated XML. The memorisation caveat (20.5x on Alice vs 10.73x on unseen news, zstd-19 3.10x) is accurate.",
+     "url": "https://arxiv.org/abs/2603.25526"
+    },
+    {
+     "claim": "F7: Llama 2 7B compresses enwik9 to 8.9%, but 1408.9% with weights counted; gzip 32.3%; LLMs expand random data to 100.8-108.8%",
+     "verdict": "confirmed",
+     "reason": "Table 1 matches: Llama 2 7B 8.9 raw / 1408.9 adjusted; gzip 32.3 unchunked and 48.1 chunked; LZMA2 23.0 unchunked; random data 103.2 (Llama 2), 108.8, 101.6 and 100.8 (Chinchilla 1B, 7B, 70B). The quote is verbatim, the paper states 2 bytes per parameter, and the header says ICLR 2024 (preprint Sept 2023). The adjusted rate charges the whole model to a single 1 GB file, so it does not apply if the receiver already has the model. The remark about Deflate and JPEG streams is the researcher's inference; the paper did not test them.",
+     "url": "https://arxiv.org/abs/2309.10668"
+    },
+    {
+     "claim": "F8: The smallest widely used shared LLM still means about a 1 GB download (Qwen2.5-0.5B, 988,097,824 bytes); break-even about 5 GB of English text",
+     "verdict": "corrected",
+     "corrected_claim": "The model used in the cited benchmark, Qwen2.5-0.5B, is a 988,097,824-byte FP16 download. At 0.88 vs 2.46 bpb, a receiver needs about 5.0 GB of plain English text before the download pays for itself against zstd-19. Smaller shared models exist (SmolLM2-135M is 269,060,552 bytes; GPT-2 is 548,105,171 bytes), but their compression would have to be measured separately.",
+     "reason": "The file size, hash and break-even arithmetic are correct (988.1 MB / 0.1975 = 5.00 GB). The Instruct variant used in the benchmark has exactly the same file size, so the base-vs-Instruct caveat does not matter for size. 'Smallest widely used shared LLM' is false: Hugging Face lists smaller popular models, and ts_zip in this same list uses a 169M-parameter model at 8 bits.",
+     "url": "https://huggingface.co/api/models/Qwen/Qwen2.5-0.5B/tree/main"
+    },
+    {
+     "claim": "F9: L3TC decodes at 1.30 MB/s (200K) or 980 KB/s (800K) on the iPhone 12 Neural Engine; 800K model 17.72% on enwik9 vs zstd -22 ultra 21.62% and gzip 32.26%; 27 KB/s on the iPhone CPU at batch 1",
+     "verdict": "confirmed",
+     "reason": "Tables 3, 5 and 12 and the quote all match, as do the batch size of 256, the 2048-byte chunks and the training on enwik8. Clarifications: the fastest model (200K, 1.30 MB/s) compresses to 18.48%, not 17.72%; the 27 KB/s CPU figure is for the 200K model; the best size-adjusted result is the 3.2M model at 16.87% and 633 KB/s. Speeds are computed as batch size x bytes per token / inference time, so they are not timed full-file decodes. Calling about 1 MB/s 'the realistic ceiling' for phones is an extrapolation from 2020 hardware (iPhone 12) and is not in the source.",
+     "url": "https://arxiv.org/abs/2412.16642"
+    },
+    {
+     "claim": "F10: FADE (ACL 2026) reaches 4,347 KB/min on one RTX 4090, TRACE 2,438 in the same test; Silesia ratio 5.400 vs 7z 4.352 and zstd 4.008",
+     "verdict": "confirmed",
+     "reason": "Tables 2 and 3 and the quote match, as do the single 4090, EPYC 7402, batch 512 and the 11,216 KB/min peak at batch 8192. 4,347 KB/min is the combined figure; decompression alone is 4,144 KB/min, so opening 100 MB takes about 24 minutes rather than 23. At the 8192-batch speed peak the Silesia ratio falls slightly to 5.335. The baseline table gives zstd version 1.5.6 but no level. 'Receivers need a comparable GPU' is a reasonable inference from the online adaptation, not a tested statement.",
+     "url": "https://aclanthology.org/2026.acl-long.324.pdf"
+    },
+    {
+     "claim": "F11: TRACE 952.3 kb/min vs zstd-19 191 MB/min and gzip 1851 MB/min; outside text the gains are smaller (disk backup 1.78x vs 7z 1.56x and zstd-19 1.36x)",
+     "verdict": "corrected",
+     "corrected_claim": "TRACE (TheWebConf 2022) reports 952.3 kb/min, or 1228.8 kb/min with its backprop controller, against 191 MB/min for zstd-19 and 1851 MB/min for gzip. Its size gain over 7z depends on the data type. It is largest on sound (about 26% smaller) and images (about 24%), then enwik9 text (about 18%), and smallest on disk backup (about 12%), floating point (about 11%) and Silesia (about 8%).",
+     "reason": "The speeds and backup ratios are correct (Tables 2 and 4). 'Outside text the gains are smaller' is wrong as a general statement: against 7z, sound (2.16 vs 1.59) and image (1.81 vs 1.38) gain more than enwik9 (5.29 vs 4.35). It holds only for mixed or heterogeneous data and floating point. TRACE losing to DZip on Silesia (4.63 vs 4.78) is correct, and the two tie on Backup at 1.78. The kb/KB unit ambiguity noted in the finding is real.",
+     "url": "https://arxiv.org/abs/2203.16114"
+    },
+    {
+     "claim": "F12: NNCP v3.2 106.6 MB at 241,871 ns/byte, cmix v21 108.0 MB at 622,949 ns/byte; zstd 0.6.0 -22 decodes at 2.2 ns/byte for 215.7 MB",
+     "verdict": "corrected",
+     "corrected_claim": "On enwik9, NNCP v3.2 gives 106.6 MB at 241,871 ns/byte to compress (238,670 to decompress), and cmix v21 gives 108.0 MB at 622,949 ns/byte (638,442 to decompress). That is about 4.1 and 1.6 KB/s, or 2.8 and 7.2-7.4 days per GB. zstd 0.6.0 with '-22 --ultra' gives 215.7 MB and decodes at 2.2 ns/byte; plain '-22' gives 236.4 MB at 1.6 ns/byte. NNCP and cmix v21 are no longer the ratio leaders: the top entry on the page (updated 27 Dec 2026) is 87.87 MB.",
+     "reason": "The figures, conversions and hardware notes check out, except that the zstd row needs the --ultra flag; the page has a separate plain -22 row with different numbers. The quoted ns/byte values are compression times. 'Decoding takes as long as encoding' is true for these two and most top entries, but not all: DNA-4 takes 71,210 to compress and 9,517 to decompress.",
+     "url": "https://www.mattmahoney.net/dc/text.html"
+    },
+    {
+     "claim": "F13: ts_zip shows cross-device reproducibility is achievable; still needs a GPU, up to 1 MB/s on an RTX 4090, text only, no format stability",
+     "verdict": "corrected",
+     "corrected_claim": "ts_zip's author states that its evaluation is deterministic and that results do not depend on the GPU or CPU model or the thread count; no independent test was found. It runs at up to 1 MB/s on an RTX 4090, needs a GPU for reasonable speed (not strictly to run) and 4 GB of RAM, supports text files only, and promises no backward compatibility between versions.",
+     "reason": "The quote, 1 MB/s, RWKV 169M v4, 8-bit weights, BF16 and enwik9 1.084 vs xz 1.707 bpb are all verified. Two overstatements: 'shows' and 'existence proof' rest only on the author's own statement, and the page says a GPU is 'necessary to get a reasonable speed' while explicitly covering CPU models. The 1.084 bpb excludes the model; L3TC's Table 3 puts ts_zip at 13.54% raw but 47.34% with the model counted. 'Most practical LLM compressor' is opinion.",
+     "url": "https://bellard.org/ts_zip/"
+    },
+    {
+     "claim": "F14: PerLIC-S (11.5k parameters, 8-bit) is 8.4% smaller than JPEG XL and decodes in 56 vs 55 ms on 8 CPU cores, bit-exact on 5 CPU and 5 GPU models",
+     "verdict": "confirmed",
+     "reason": "The abstract, Table 1 and the limitations section match: 2.553 vs 2.787 bpsp, 0.056 vs 0.055 s, 2.15 s encode on an H20, 0.9 s and 3.5% smaller for the one-thread encoder without adaptation, 1.42x slower on an M4 Pro, 92 MB vs 15 MB. Caveats to carry forward: speed parity needs 8 threads and AVX-512 VNNI (it is slower than JPEG XL with one thread, and takes 1.6x its own AVX-512 time with AVX2 only); only subsets of streams were tested on the other CPU and GPU models; only 8-bit RGB was evaluated, so greyscale, palette, alpha and 16-bit PNGs are untested. 'Most promising for .air' is the researcher's judgement. It is a one-month-old preprint.",
+     "url": "https://arxiv.org/abs/2611.37389"
+    }
+   ]
+  },
+  {
+   "facet": "transfer",
+   "findings": [
+    {
+     "claim": "The closest production precedent for AirOne's transfer layer is Google Play File-by-File patching. It inflates the old and new ZIP/APK, diffs the uncompressed data, then re-deflates to the byte-exact original. Average update size fell from 47% smaller than the full APK (bsdiff on compressed bytes) to 65% smaller. Per-app gain over bsdiff ranges from small to very large: Netflix 7.7 MB to 1.2 MB, Google Maps 17.5 to 9.6 MB, Gmail only 7.6 to 7.3 MB.",
+     "source_title": "Saving Data: Reducing the size of App Updates by 65% (Android Developers Blog)",
+     "url": "https://android-developers.googleblog.com/2016/12/saving-data-reducing-the-size-of-app-updates-by-65-percent.html",
+     "year": "2016",
+     "quote": "Even a tiny change to the original content (like changing one word in a book) can make the compressed output of deflate look completely different . [...] App Updates using File-by-File patching are, on average, 65% smaller than the full app",
+     "conditions": "Google Play APKs (ZIP plus deflate), 2016 vendor-reported averages. The receiver must already hold the old version. Google found that zlib-compatible deflate at level 6 or 9 covered almost all Play content. PDFs and Office files come from many more encoders, so this hit rate cannot be assumed for them.",
+     "opened": true,
+     "relevance": "Strongest evidence that 'inflate, delta, re-deflate bit-exact' works at scale on ZIP-family files. It is the template for DOCX/XLSX/PPTX/ZIP/PDF sharing."
+    },
+    {
+     "claim": "NEGATIVE: the price of bit-exact re-deflation is receiver CPU time. It took a little over 1 second per MB on 2015 phones, and halving the patch size roughly doubled apply time. Google therefore limited it to background updates.",
+     "source_title": "Saving Data: Reducing the size of App Updates by 65% (Android Developers Blog)",
+     "url": "https://android-developers.googleblog.com/2016/12/saving-data-reducing-the-size-of-app-updates-by-65-percent.html",
+     "year": "2016",
+     "quote": "On modern devices (e.g. from 2015), recompression can take a little over a second per megabyte [...] on average, if the patch size is halved then the time spent applying the patch (which for File-by-File includes recompression) is doubled. For now, we are limiting the use of this new patching technology to auto-updates only",
+     "conditions": "2015-era Android devices at the time of the 2016 launch. Desktop CPUs are not measured in this source.",
+     "opened": true,
+     "relevance": "Contradicts a blanket 'faster than ZIP' claim. The ZIP/PDF rebuild is the slow step on open, so the format needs lazy or parallel per-entry re-deflate, or a 'send original bytes' fallback on fast links."
+    },
+    {
+     "claim": "Direct measurement that compressed packages defeat chunk-level dedup. Packages of the same content made by different compressors or on different platforms shared 0% in nearly all pairs (0.05-7.63% in a few; tar.xz was the exception at 100% across the two platforms). After decompression, 32.95-81.45% (coreutils) and 14.98-83.84% (Linux) was redundant across versions. Using only the per-file CRC32 plus length already stored in archives cut package size by 1.61-35.78% and 11.05-65.59%.",
+     "source_title": "Deduplicating Compressed Contents in Cloud Storage Environment (X-Ray Dedup, USENIX HotStorage 2016)",
+     "url": "https://www.usenix.org/system/files/conference/hotstorage16/hotstorage16_yan.pdf",
+     "year": "2016",
+     "quote": "nearly all pairs have 0% data redundancy, a few pairs have 0.05%-7.63% data redundancy. [...] it can reduce the size of compressed packages by 1.61%-35.78% in coreutils and 11.05%-65.59% in Linux with its file-level data deduplication",
+     "conditions": "20 coreutils versions and 11 Linux kernel versions; tools xz, gz, 7z, rar; Destor chunk-level engine. Highly redundant source-code corpora, no Office or PDF files. The quote text was read from the UTA-hosted copy of the same paper (ranger.uta.edu); the USENIX copy was also downloaded.",
+     "opened": true,
+     "relevance": "Justifies dedup on the decoded stream, not container bytes. Also gives a cheap first pass: a ZIP central directory already carries CRC32 and size per entry. CRC32 is weak, so AirOne should confirm with a strong hash."
+    },
+    {
+     "claim": "Measured dedup on real enterprise files when chunking the raw container bytes: PDF 9.96% (12.70% with a better boundary rule), Office-2007 (OOXML) 35.82% (36.65%), audio-video 2.98%, VM images 48.64%. Naive CDC on PDFs therefore saves only about a tenth.",
+     "source_title": "Primary Data Deduplication - Large Scale Study and System Design (Microsoft, USENIX ATC 2012)",
+     "url": "https://www.usenix.org/system/files/conference/atc12/atc12-final293.pdf",
+     "year": "2012",
+     "quote": "we see significant improvements for some file types contained in that dataset - for example, the dedup savings increases by about 27% for pdf file types.",
+     "conditions": "Table 7, GFS-US enterprise group file share, average chunk about 80 KB (32-128 KB range), Rabin-style chunking, chunk compression excluded. The savings are corpus-wide across many users' files, not for one shared file, and do not look inside deflate streams. The percentages come from the table; the quote is the adjacent text.",
+     "opened": true,
+     "relevance": "Only primary numbers found per PDF/Office type. This is the baseline an AirOne 'look-inside' layer must beat. It also shows container-byte dedup is not zero for Office; my inference is that unchanged ZIP entries (images, media) keep identical bytes because each entry is deflated separately."
+    },
+    {
+     "claim": "Shaping compression units by content restores dedup. For a compressed Parquet table with a few thousand rows inserted, Xet's byte-level CDC alone still uploaded 89.8 MB of 99.1 MB. When the writer aligned its compressed pages to content-defined boundaries, the upload was 6.00 MB of 99.3 MB. For deleted rows it went from 78.2 MB to 7.57 MB.",
+     "source_title": "Parquet Content-Defined Chunking (Hugging Face blog)",
+     "url": "https://huggingface.co/blog/parquet-cdc",
+     "year": "2025",
+     "quote": "Since each data page is compressed separately, even a single row insertion or deletion can lead to a completely different byte-level representation starting from the edited row(s) to the end of the parquet file. This parquet specific problem cannot be solved by the Xet storage layer alone",
+     "conditions": "100,000-row OpenOrca subset, Snappy pages, 3k rows inserted or 4k deleted, single author demo. The base table had to be re-uploaded once in CDC layout. Cheap edits (adding a column) were already small without it: 575 kB of 96.6 MB.",
+     "opened": true,
+     "relevance": "Main design rule for a new format: run CDC on the decoded data first, then compress each chunk independently, so a small edit changes only nearby frames."
+    },
+    {
+     "claim": "Production-style CDC versus whole-file transfer (Xet vs Git LFS) on 50 versions of the CORD-19 dataset: storage 8.9 GB to 3.52 GB, average download 51 to 19 minutes, average upload 47 to 24 minutes.",
+     "source_title": "From Files to Chunks: Improving HF Storage Efficiency (Hugging Face blog)",
+     "url": "https://huggingface.co/blog/from-files-to-chunks",
+     "year": "2024",
+     "quote": "we benchmarked our previous implementation of CDC-backed storage at XetHub against Git LFS and found a consistent 50% improvement in storage and transfer performance across three iterative development use cases.",
+     "conditions": "Vendor benchmark; iterative versions of the same dataset; link speed and hardware not stated in the post. Benefits need earlier versions to exist on the other side.",
+     "opened": true,
+     "relevance": "Realistic expectation for 'send again after an edit': about 2x to 2.5x, not 100x. No gain on a first send of unique content."
+    },
+    {
+     "claim": "Vectorised CDC is no longer the bottleneck: VRAM/VAE/VMAXP reach 6.5-29.9 GB/s, 15.3x faster than FastCDC, with no loss in dedup savings. NEGATIVE: gains shrink without AVX-512 (hashless algorithms peaked at 2.91 GB/s on one of the weaker tested platforms), and with SHA-256 fingerprints hashing becomes co-dominant.",
+     "source_title": "Accelerating Data Chunking in Deduplication Systems using Vector Instructions (VectorCDC, arXiv 2508.05797)",
+     "url": "https://arxiv.org/pdf/2508.05797",
+     "year": "2025 (v2 January 2026)",
+     "quote": "the hashless algorithms VAE-Max, VAE-Min, VMAXP, and VRAM achieve speedups of 5.1x, 4.43x, 5.36x, and 17.69x over their respective native counterparts, achieving throughputs in the range of 6.5 GB/s-29.9 GB/s.",
+     "conditions": "Intel Xeon Gold 5512U (Emerald Rapids), AVX-512, 8 KB average chunks, DEB and DEV datasets, chunking phase only (no hashing or I/O). Native C++, so a pure-Python implementation will not approach this. The multiplication sign was transcribed as x.",
+     "opened": true,
+     "relevance": "Chunking can fit a 'faster than ZIP' budget if done in native code. Pair it with a fast tree hash rather than SHA-256."
+    },
+    {
+     "claim": "NEGATIVE / independent check: with all high-level tricks and SIMD removed, eight base CDC algorithms run at only about 0.2-0.9 GiB/s (Gear 652, RAM 886, SeqCDC 595, AE 650 MiB/s; fixed-size chunking about 1.8 GiB/s). A widely copied AE parameter error had inflated published dedup results.",
+     "source_title": "Benchmarking Content-Defined Chunking Algorithms for Data Deduplication (arXiv 2610.13704)",
+     "url": "https://arxiv.org/pdf/2610.13704",
+     "year": "2026",
+     "quote": "we uncover a longstanding error in the widely-used AE parameterization reproduced across multiple papers and evaluation tools that produces chunks 13-39 % smaller than intended and inflates AE's reported deduplication.",
+     "conditions": "Intel Xeon Gold 6154 at 3.00 GHz, Rust, random data, 2 KiB target chunks, native CPU targeting, no fingerprinting. Base algorithms only: SeqCDC's skip optimisation and FastCDC normalisation were left out, so it is not a like-for-like contradiction of VectorCDC.",
+     "opened": true,
+     "relevance": "Plan on hundreds of MB/s for a plain Gear implementation, and compare algorithms at equal measured mean chunk size, not equal configured size."
+    },
+    {
+     "claim": "zsync showed as early as the 2000s that looking inside gzip changes delta transfer by about 20x. For a 3.1 MB gzipped file edited over one day, methods that ignore the compression transferred almost the whole 3.0 MB; look-inside transferred about 140 kB; optimised blockwise gzip about 107-115 kB; rsync -z about 82 kB. It deliberately excluded ZIP containers as too complex.",
+     "source_title": "zsync - Optimised rsync over HTTP, chapter 3 'Is It Worthwhile?'",
+     "url": "https://zsync.moria.org.uk/paper/ch03s03.html",
+     "year": "undated (benchmarks use rsync 2.6.3)",
+     "quote": "As expected, without look-inside or with rsync, almost the entire 3.1MB compressed file is transferred.",
+     "conditions": "Two Debian Packages text files one day apart (12.1 MB raw, 3.1 MB gzip --best, true diff about 58 kB). Best block sizes 1-2 kB. Control file included. Blockwise-gzip figures are from ch03s05 and the ZIP exclusion is from ch03s02 of the same document. Text only; on ~170 MB source tarballs it still sent 4.5-5.6 MB.",
+     "opened": true,
+     "relevance": "Shows a serverless design works: a static index plus HTTP range requests, with no smart server. ZIP/PDF support is exactly the gap zsync left open."
+    },
+    {
+     "claim": "zstd --patch-from treats the old file as a dictionary (up to 2 GB). At level 19 patch sizes are comparable to bsdiff, and levels 1 and 3 are over 200x and over 100x faster than bsdiff. Against xdelta and SmartVersion, patch sizes were similar and zstd extracted fastest.",
+     "source_title": "Zstandard as a patching engine (facebook/zstd wiki)",
+     "url": "https://raw.githubusercontent.com/wiki/facebook/zstd/Zstandard-as-a-patching-engine.md",
+     "year": "2020 (zstd 1.4.6/1.4.7 era)",
+     "quote": "`--patch-from` at level 1 and 3 is _significantly_ faster (>200X faster on level 1 and >100X faster on level 3) vs `bsdiff`",
+     "conditions": "Uncompressed source-code tarballs (zstd 31 MB, WordPress 273 MB, LLVM 1.66 GB, Linux about 1 GB), plus clang binaries for the xdelta comparison. Project's own benchmark; exact sizes are in charts I did not read. Hardware not stated. The corpus was uncompressed, so this says nothing good about running it directly on PDF/ZIP bytes.",
+     "opened": true,
+     "relevance": "Ready-made delta engine for AirOne. Apply it to the decoded streams, not the container, when the receiver is known to hold an earlier version."
+    },
+    {
+     "claim": "RFC 9842 standardises 'compress against what the receiver already has' over HTTP: the client announces the SHA-256 of a dictionary it holds, and the server replies in dcb (Brotli) or dcz (Zstandard). For dcz, a client need only support a window of max(8 MB, 1.25x dictionary), capped at 128 MB, and beyond the window the dictionary stops helping. Browsers must partition dictionaries like cookies.",
+     "source_title": "RFC 9842: Compression Dictionary Transport",
+     "url": "https://www.rfc-editor.org/rfc/rfc9842.txt",
+     "year": "2025",
+     "quote": "Clients that announce support for dcz content encoding MUST be able to decompress resources that were compressed with a window size of at least 8 MB or 1.25 times the size of the dictionary, whichever is greater, up to a maximum of 128 MB.",
+     "conditions": "Normative text. The 100KB to 1KB figures in its diagrams are illustrations, not measurements. The RFC also warns that response size can leak content if an attacker controls part of the dictionary or the content.",
+     "opened": true,
+     "relevance": "AirOne can use this as its web delta path instead of inventing a protocol. The 128 MB cap means large files must be split into per-chunk dictionaries. Cookie-like partitioning rules out one global cross-site dictionary in browsers."
+    },
+    {
+     "claim": "Real deployment of dictionary transport: Google Search cut average HTML payload by 23% versus plain Brotli across all Chrome users, with one warm example going from 107 kB to 60 kB. The user-visible gain was modest: 1.7% better LCP overall, up to 9% on high-latency networks.",
+     "source_title": "Improving Google Search with Compression Dictionaries (Chrome for Developers)",
+     "url": "https://developer.chrome.com/blog/search-compression-dictionaries",
+     "year": "2025",
+     "quote": "This reduced the average size of the HTML payload across all Chrome users by 23% compared to standard Brotli compression.",
+     "conditions": "Vendor-reported; Search result HTML; the average includes first-time users with no dictionary. Text payloads, not documents or images.",
+     "opened": true,
+     "relevance": "Calibrates expectations for shared or trained dictionaries: tens of percent, and transfer savings do not translate one-to-one into perceived speed."
+    },
+    {
+     "claim": "Random access into UNMODIFIED deflate is practical with an external index. AWS SOCI stores deflate block offsets plus 32 KiB dictionaries separately from the file, leaving the digest unchanged. Cold pull of a 1.3 GB image fell from 20.2 s to 2.9 s while fetching 10.9% of the bytes, with about 1-3% index overhead. NEGATIVE: at 80% of files read it breaks even, and at 100% it is slower (20.1 s vs 16.6 s).",
+     "source_title": "Seekable OCI: Lazy-Loading Container Images via Range-Request Indexing (AWS, arXiv 2607.06868)",
+     "url": "https://arxiv.org/pdf/2607.06868",
+     "year": "2026",
+     "quote": "We measure a crossover at 80% access density: below this, lazy loading wins; above, parallel full pull is faster.",
+     "conditions": "EC2 m5.xlarge, same-region ECR, containerd 1.7.27, SOCI v0.14.0. Baseline is single-stream pull. Crossover measured on a synthetic 1 GB image with 1000 files, N=10. Authors are the vendor.",
+     "opened": true,
+     "relevance": "Supports opening one file or page from a remote .air without a full download, and an index-sidecar mode that keeps the original ZIP untouched. When the user opens the whole document, stream it fully instead."
+    },
+    {
+     "claim": "NEGATIVE: dedup and lazy loading fight each other. Chunk dedup scatters contiguous data, and in Nydus-style images it raised cold-start latency by 15.5-39.7% and local data footprint by 17.3-50.3%. Locality-aware dedup (SLIDE) still removed 39.0-66.9% of volume without that penalty.",
+     "source_title": "High-Efficient Deduplication for Cloud-Native AI Container Images (SLIDE, arXiv 2612.05677)",
+     "url": "https://arxiv.org/pdf/2612.05677",
+     "year": "2026",
+     "quote": "ChunkDict still increases startup latency by 15.5%-39.7%, local data footprint by 17.3%-50.3%, and local metadata footprint by 6.6-20.5x in our evaluation.",
+     "conditions": "Six AI/ML container images (PyTorch, vLLM, SGLang and others), Nydus RAFS, preprint. The volume reduction is over four image collections with many related versions.",
+     "opened": true,
+     "relevance": "The .air layout should keep reading order and reuse only long contiguous runs of known chunks. Many tiny references make opening slower."
+    },
+    {
+     "claim": "Cross-user, client-side dedup is a yes/no oracle on other people's files. An attacker can enumerate template documents (the paper's example is 301 candidate salaries in a contract, or 10,000 PINs) and see which one skips upload. DropBox, Mozy and Memopal were found to do cross-user source-based dedup. The proposed fix is a secret random per-file threshold in [2,d], which leaks for about 1/(d-1) of files; server-side-only dedup removes the signal but also all bandwidth savings.",
+     "source_title": "Side channels in cloud services, the case of deduplication in cloud storage (Harnik, Pinkas, Shulman-Peleg)",
+     "url": "https://www.pinkas.net/PAPERS/hps.pdf",
+     "year": "2010",
+     "quote": "The single file for which deduplication occurs is the one containing Bob's actual salary.",
+     "conditions": "Authors' manuscript; services tested around 2010, and their current behaviour was not checked. The attack needs moderate-entropy content, which is typical of form PDFs and DOCX templates.",
+     "opened": true,
+     "relevance": "PDF/Office sharing is the worst case for this attack. Default AirOne dedup should be scoped to one sender-receiver pair or a trusted group, never a global 'have you got this chunk?' query."
+    },
+    {
+     "claim": "Encryption does not hide CDC chunk lengths, and the length sequence fingerprints a file. In a 10,000-song test, the first two or three compressed chunk sizes usually identified the song. The authors estimate a random file above about 1.6 MB leaks at least 128 bits. They also give parameter-extraction attacks against Tarsnap, Borg and Restic, so secret chunking parameters alone are not a sound defence.",
+     "source_title": "Chunking Attacks on File Backup Services using Content-Defined Chunking (arXiv 2504.02095)",
+     "url": "https://arxiv.org/pdf/2504.02095",
+     "year": "2025",
+     "quote": "For most songs, the first two (and certainly the first three) compressed chunk sizes uniquely identified the song.",
+     "conditions": "Tarsnap with about 64 KB mean chunks for the music test; attacker is the server or someone able to observe chunk sizes. Key-extraction attacks need known or chosen plaintext. An independent ETH Zurich / IBM team reports attacks on five tools (Borg, Restic, Tarsnap, Bupstash, Duplicacy); I read their blog post (https://blog.ktruong.dev/breaking-cdc) but not the full paper (eprint 2025/558 returned 403).",
+     "opened": true,
+     "relevance": "If .air offers encrypted sharing, chunks must be packed or padded into fixed-size encrypted blocks and the chunk list encrypted. Otherwise a relay can tell which known file was shared."
+    }
+   ],
+   "summary": "Making the TRANSFER smaller is feasible and has production precedent, but only under one condition: the receiver must already hold something related (an earlier version, shared images or fonts, a dictionary). On a first send of unique content, dedup and delta save essentially nothing and only better compression helps.\n\nWhat the evidence supports:\n1. Never dedup or diff the raw container. Compressed packages of the same content shared 0% of chunks in nearly all pairs, while the decompressed versions were up to about 84% redundant. In real enterprise shares, chunking raw bytes saved only about 10% on PDFs and about 36% on Office-2007 files.\n2. Inflate, match, then rebuild bit-exact. Google Play did this on ZIP/APK files and moved average updates from 47% to 65% smaller. The cost is CPU time on the receiver (over 1 s/MB on 2015 phones).\n3. Shape the format so edits stay local. Content-defined boundaries before per-chunk compression cut one Parquet re-upload from 89.8 MB to 6.0 MB.\n4. The building blocks exist: zstd --patch-from for deltas, RFC 9842 for HTTP, native CDC at hundreds of MB/s (vectorised: up to 29.9 GB/s), and external indexes for random access into untouched deflate.\n\nSuggested .air transfer design (my inference, not measured):\n- Decode each PDF/ZIP/OOXML stream and keep a small recipe to rebuild the original bytes.\n- Run CDC on the decoded data and compress each chunk as an independent zstd frame.\n- Put an index of chunk hashes and per-entry offsets at a known place, so a plain HTTP server with range requests is enough.\n- Pick a path per transfer: receiver has the old version (delta); receiver has some chunks (send missing chunks only); receiver has nothing (send the full .air); link faster than rebuild CPU (send the original bytes).\n- Keep reading order and reuse only long contiguous runs, because scattered dedup made startup 15.5-39.7% slower in container images.\n- Scope dedup to a sender-receiver pair or trusted group. For encrypted sharing, encrypt the chunk list and pad or pack chunks to fixed sizes.\n\nWhere the claims must be limited:\n- 'Faster than ZIP' is plausible for total transfer time on slow links or repeat sends. It is doubtful for the open step when deflate has to be reproduced exactly.\n- Lazy opening loses once about 80% of the content is read.\n- Global cross-user dedup leaks whether someone else has a file, and form-like PDFs and DOCX files are the easiest targets.",
+   "open_questions": [
+    "No primary source found that measures delta or dedup savings on the DECODED streams of real PDF, DOCX, XLSX or PPTX files edited and re-saved. AirOne should measure this itself: raw-byte CDC vs decoded-stream CDC vs zstd --patch-from, on pairs of real document versions.",
+    "What share of deflate streams in real PDFs and Office files can be reproduced bit-exact with a small recipe? Google's finding (zlib level 6 or 9 covers almost all) applies to Play Store APKs only.",
+    "How fast is parallel re-deflate on a current laptop, and at what link speed does sending the original bytes beat sending a small .air and rebuilding? This sets the automatic fallback threshold.",
+    "How much does re-saving in Word, Acrobat or LibreOffice reorder XML, object numbers or cross-reference tables? If a re-save rewrites most of the decoded content, even decoded-stream delta will gain less than the Parquet or APK results suggest.",
+    "No quantitative benchmark was found for zstd:chunked (only a qualitative Red Hat description), and casync was not examined.",
+    "Which chunk size fits documents? The cited systems use about 64-80 KB averages, but many PDF and Office streams are smaller than that, so per-stream hashing for small objects plus CDC for large ones may be better. Not verified.",
+    "The full Truong et al. paper (eprint 2025/558), which proposes a provable fix for keyed chunking, and Armknecht et al. (eprint 2016/977) on leakage vs efficiency both returned 403. They should be read before designing encrypted dedup."
+   ],
+   "verdicts": [
+    {
+     "claim": "1. Google Play File-by-File patching: inflate, diff, re-deflate bit-exact; average update 47% smaller (bsdiff) to 65% smaller; Netflix 7.7 to 1.2 MB, Maps 17.5 to 9.6 MB, Gmail 7.6 to 7.3 MB",
+     "verdict": "confirmed",
+     "reason": "Opened the post (6 Dec 2016, Andrew Hayden). All numbers and both quote fragments match, including the zlib level 6/9 statement. 'Closest production precedent' is the finder's judgement, not in the source. The 65% is an average over updates vs the full APK, and vendor-reported.",
+     "url": "https://android-developers.googleblog.com/2016/12/saving-data-reducing-the-size-of-app-updates-by-65-percent.html"
+    },
+    {
+     "claim": "2. Re-deflate costs a little over 1 s per MB on 2015 phones; halving patch size doubles apply time; limited to background updates",
+     "verdict": "confirmed",
+     "reason": "Quotes are verbatim. Two nuances: the source says older or weaker devices 'can be longer', and the halving/doubling relation is 'on average, analysis so far'. The figure is for phones in 2016, so it cannot be used as a desktop number. 'Contradicts faster than ZIP' is an inference.",
+     "url": "https://android-developers.googleblog.com/2016/12/saving-data-reducing-the-size-of-app-updates-by-65-percent.html"
+    },
+    {
+     "claim": "3. X-Ray Dedup: compressed packages share ~0% at chunk level; 32.95-81.45% / 14.98-83.84% redundant after decompression; CRC32 plus length already stored in archives cut package size 1.61-35.78% / 11.05-65.59%",
+     "verdict": "corrected",
+     "corrected_claim": "Packages of the same content made by different tools or platforms shared 0% in nearly all pairs (0.05-7.63% in a few; tar.xz was 100% identical across platforms). After decompression, 32.95-81.45% (coreutils) and 14.98-83.84% (Linux) was redundant across versions. File-level dedup keyed on CRC32 plus length cut package size by 1.61-35.78% and 11.05-65.59%, but this was measured only for RAR packages. The per-file CRC32 is already stored only in 7z/pea/rar (and ZIP-family) archives; for tar.gz/tar.bz/tar.xz the system must compute the checksums itself. It recovered on average only 22.20% (coreutils) and 65.60% (Linux) of the chunk-level redundancy.",
+     "reason": "All numbers and the quote match. Two overgeneralisations: the paper says 'the compressed redundancy is specific to rar', and that checksums for tar.gz/tar.bz/tar.xz are calculated by the system, not read from the archive. The finding also omits the reported average dedup factor, which shows whole-file matching leaves much redundancy behind.",
+     "url": "https://www.usenix.org/system/files/conference/hotstorage16/hotstorage16_yan.pdf"
+    },
+    {
+     "claim": "4. Microsoft ATC'12 Table 7: PDF 9.96% (12.70%), Office-2007 35.82% (36.65%), audio-video 2.98%, VHD 48.64%; naive CDC on PDFs saves about a tenth",
+     "verdict": "confirmed",
+     "reason": "Table 7 and the quote match exactly (GFS-US, no chunk compression). Caveats: the ~80 KB average belongs to regression chunking, and basic chunking averaged about 5% larger. These figures are chunk-level savings that also include whole-file duplicates: file-level dedup alone gave 15.9% on GFS-US, against 36.7% at chunk level. So the finder's inference that Office's 35.82% reflects unchanged ZIP entries is unsupported, because exact copies may explain much of it. 'About a tenth' holds for that corpus at ~80 KB chunks and should not be generalised to small chunks.",
+     "url": "https://www.usenix.org/system/files/conference/atc12/atc12-final293.pdf"
+    },
+    {
+     "claim": "5. Parquet CDC: inserted rows 89.8 of 99.1 MB vs 6.00 of 99.3 MB; deleted rows 78.2 MB vs 7.57 MB",
+     "verdict": "confirmed",
+     "reason": "The upload logs in the post show exactly these totals and transfers (deletes: 78.2 of 92.2 MB vs 7.57 of 92.4 MB). The 3k inserted rows, 4k deleted rows, 575 kB of 96.6 MB for added columns, and the CDC-layout base re-upload (94.5 of 96.4 MB) also match. Published 25 July 2025 by Krisztian Szucs. The edits are a few contiguous blocks (inserts at 2 places, deletes at 2 places); scattered edits were not tested.",
+     "url": "https://huggingface.co/blog/parquet-cdc"
+    },
+    {
+     "claim": "6. Xet vs Git LFS on CORD-19 (50 updates): 8.9 to 3.52 GB, download 51 to 19 min, upload 47 to 24 min",
+     "verdict": "confirmed",
+     "corrected_claim": "Same numbers, but attribute them to the whole Xet stack rather than CDC alone. The post credits CDC 'alongside various techniques to improve compression and streamline network requests'. Ratios are 2.5x storage, 2.7x download and 2.0x upload.",
+     "reason": "Numbers and quote match (20 Nov 2024). Calling this 'CDC versus whole-file transfer' slightly over-attributes the gain, and the '2x to 2.5x' summary understates download (2.7x). It is a vendor benchmark of the earlier XetHub product.",
+     "url": "https://huggingface.co/blog/from-files-to-chunks"
+    },
+    {
+     "claim": "7. VectorCDC: VRAM/VAE/VMAXP 6.5-29.9 GB/s, 15.3x faster than FastCDC, no dedup loss; peaked at 2.91 GB/s on a weaker platform without AVX-512; with SHA-256 hashing becomes co-dominant",
+     "verdict": "corrected",
+     "corrected_claim": "With AVX-512 on a Xeon Gold 5512U (8 KB chunks), VectorCDC's hashless algorithms reach 6.5-29.9 GB/s. Only the fastest, VRAM, is 15.3x faster than unaccelerated FastCDC. Vectorising does not change each algorithm's own dedup savings, although hashless algorithms can save slightly less than hash-based ones on some data. Without AVX-512 results vary: the top speed was 2.91 GB/s on ARM Cortex-A57 (NEON-128) but 8.54 GB/s on IBM Power 8 (also 128-bit). Fingerprinting then becomes the bottleneck. With SHA-256 it takes most of the pipeline time, and even xxHash3 takes longer than VRAM chunking (2.27 s vs 1.29 s).",
+     "reason": "The raw numbers and quote are correct, but three statements are wrong or overgeneralised. (a) 15.3x applies to VRAM only, not all three. (b) SHA-256 is co-dominant only with unaccelerated CDC; Fig. 11b shows it dominating (roughly 25 s of 27-31 s) once chunking is vectorised. (c) 2.91 GB/s is specific to an old ARM core lacking native VMASK, not to lacking AVX-512 in general.",
+     "url": "https://arxiv.org/pdf/2508.05797"
+    },
+    {
+     "claim": "8. Benchmark of eight base CDC algorithms: about 0.2-0.9 GiB/s (Gear 652, RAM 886, SeqCDC 595, AE 650 MiB/s; FSC ~1.8 GiB/s); AE parameter error inflated published dedup results",
+     "verdict": "confirmed",
+     "corrected_claim": "Same speeds (Rabin 195 to RAM 886 MiB/s). The AE formula error makes chunks 13% (512 B target) to 39% (8 KiB target) smaller than intended in the authors' random-data tests, which can inflate AE's reported dedup. The authors did not re-run the affected studies and state they 'do not claim a ranking reversal'.",
+     "reason": "arXiv 2610.13704v1 (9 Oct 2026), Table VII and the abstract quote match, as do the hardware, Rust, 2 KiB target and random-data conditions. 'Had inflated published results' follows the abstract, but the body is more cautious: it gives a mechanism, not a measured inflation of prior papers. The runs were inside a KVM VM.",
+     "url": "https://arxiv.org/pdf/2610.13704"
+    },
+    {
+     "claim": "9. zsync: 3.1 MB gzipped file, methods ignoring compression transferred ~3.0 MB; look-inside ~140 kB; optimised gzip 107-115 kB; rsync -z about 82 kB; ZIP excluded",
+     "verdict": "corrected",
+     "corrected_claim": "For a Debian Packages file edited over one day (12.1 MB raw, 3.1 MB with gzip --best), rsync or zsync without look-inside sent about 3.0 MB; zsync with look-inside sent about 141 kB (~21x less); its block-aligned gzip sent about 107-115 kB. The 82 kB rsync -z result was measured on the UNCOMPRESSED 12.1 MB file with a smart server, not on the gzipped file. Simply using gzip --rsync (rsync-friendly gzip) already cut transfer to about 0.41 MB without look-inside. On a ~170 MB source tarball, look-inside sent 5.6 MB and optimised gzip 4.5 MB, against 3.0 MB for rsync -z.",
+     "reason": "The tables confirm the look-inside numbers and the quote. The finding places rsync -z's 82 kB under 'for a 3.1 MB gzipped file', but the table labels it 'uncompressed file, compressed data transfer'; rsync on the gzip file sent ~3.0 MB. It also omits the gzip --rsync result, which is the relevant middle option. The ZIP exclusion ('would introduce too much complexity into the client') is confirmed in ch03s02.",
+     "url": "https://zsync.moria.org.uk/paper/ch03s03.html"
+    },
+    {
+     "claim": "10. zstd --patch-from: old file as dictionary up to 2 GB; level 19 comparable in size to bsdiff; levels 1 and 3 >200x and >100x faster; similar sizes and fastest extraction vs xdelta and SmartVersion",
+     "verdict": "confirmed",
+     "corrected_claim": "Same facts, with these additions: the size parity with bsdiff is for level 19 on zstd 1.4.7, while the >200x and >100x speeds are for levels 1 and 3 on 1.4.6. The page does not claim size parity at those fast levels. Xdelta was the clear winner for patch-creation speed on text data; zstd won it on binary data.",
+     "reason": "The wiki text matches the claim and quote. As written, parity and speed sit side by side and could be read as holding together; they come from different levels and versions. The finding also omits the unfavourable result (xdelta creates text patches fastest).",
+     "url": "https://raw.githubusercontent.com/wiki/facebook/zstd/Zstandard-as-a-patching-engine.md"
+    },
+    {
+     "claim": "11. RFC 9842: client announces SHA-256 of a held dictionary; dcb/dcz; dcz window max(8 MB, 1.25x dictionary) capped at 128 MB; cookie-like partitioning",
+     "verdict": "confirmed",
+     "corrected_claim": "Same, plus three limits that matter for AirOne: the client sends one hash (its best match) for a dictionary the server earlier marked with Use-As-Dictionary; a dictionary's match pattern only applies to the same origin that served it; and dcb (Brotli) windows are limited to 16 MB, although the Brotli dictionary stays available regardless of the window.",
+     "reason": "RFC 9842 (September 2025) text and quote are verbatim, and the partitioning MUST is in section 10. 'Compress against what the receiver already has' is broader than the RFC: it does not cover arbitrary local files, only same-origin responses previously designated as dictionaries. The loss-of-dictionary-beyond-window rule applies to dcz only.",
+     "url": "https://www.rfc-editor.org/rfc/rfc9842.txt"
+    },
+    {
+     "claim": "12. Google Search dictionaries: HTML payload down 23% vs Brotli across Chrome users; one example 107 to 60 kB; LCP 1.7% better, up to 9% on high-latency networks",
+     "verdict": "confirmed",
+     "reason": "All figures and the quote are verbatim in the post (published 14 May 2025). The 23% average includes users with no dictionary yet, as the finding states. Google itself calls the LCP gain large for a hyper-optimised site, so 'modest' is the finder's wording.",
+     "url": "https://developer.chrome.com/blog/search-compression-dictionaries"
+    },
+    {
+     "claim": "13. SOCI: external index over unmodified deflate; cold pull of a 1.3 GB image 20.2 s to 2.9 s fetching 10.9% of bytes, ~1-3% index overhead; breaks even at 80%, slower at 100% (20.1 vs 16.6 s)",
+     "verdict": "corrected",
+     "corrected_claim": "SOCI keeps deflate block offsets plus 32 KiB dictionaries in a separate index and leaves the image digest unchanged. Cold PULL of a 1.3 GB image (493 MB compressed) fell from 20.2 s to 2.9 s while fetching 10.9% of the compressed bytes. That pull contains only the index, manifest and small layers under 10 MB; no large-layer content is fetched, so it is not time to open or read files. End to end on a synthetic 1 GB image, total time was 3.4 s at 5% of data read, 9.2 s at 40%, 17.0 s at 80% (break-even) and 20.1 s at 100%, against 16.6 s for a standard single-stream pull. The paper is inconsistent on index size: ~1-3% of the compressed image in two places, but 'approximately 10%, or 42 MB for a 409 MB image' in another.",
+     "reason": "The numbers and quote are correct (arXiv 2607.06868, 7 Jul 2026, AWS authors). The finding presents a pull-only time as a random-access speedup and does not say data access is deferred to later. It also takes the 1-3% overhead at face value although section V.C contradicts it. The abstract's 'parallel full pull is faster' is not what was measured: Table V's baseline is single-stream.",
+     "url": "https://arxiv.org/pdf/2607.06868"
+    },
+    {
+     "claim": "14. SLIDE: chunk dedup in Nydus-style images raised cold-start latency 15.5-39.7% and local footprint 17.3-50.3%; SLIDE removed 39.0-66.9% without that penalty",
+     "verdict": "corrected",
+     "corrected_claim": "With EMPTY local storage, one build-time chunk-dedup scheme (ChunkDict) raised cold-start latency by 15.5-39.7% and local data footprint by 17.3-50.3% versus plain Nydus, because it scatters contiguous data. When an older image version was already on the host, the same scheme REDUCED cold-start latency by 4.1-23.5%. Locality-aware SLIDE removed 39.0-66.9% of volume, with cold start at most ~3.3% slower than Nydus on an empty host and 7.2-42.8% faster with an older version present.",
+     "reason": "Quote and numbers are verbatim (arXiv 2612.05677v1, 3 Dec 2026). The claim 'dedup and lazy loading fight each other' is overgeneralised. The paper's pre-deployed test, which is the closer analogue to AirOne's 'receiver already has an earlier version', shows the penalty reversing. The finding omits that condition and result.",
+     "url": "https://arxiv.org/pdf/2612.05677"
+    },
+    {
+     "claim": "15. Harnik et al.: cross-user client-side dedup is an oracle; 301 salaries, 10,000 PINs; DropBox, Mozy, Memopal; random threshold in [2,d] leaks for about 1/(d-1) of files; server-side dedup loses all bandwidth savings",
+     "verdict": "confirmed",
+     "reason": "All points and the quote match the authors' manuscript. The salary and PIN cases are illustrative scenarios, not executed attacks; the test performed was detecting cross-user dedup on the three services. The paper also notes MozyHome had already changed, by June 2010, to always upload small files after being notified. Theorem 1 covers distinguishing zero from one prior upload of a file; popularity still leaks.",
+     "url": "https://www.pinkas.net/PAPERS/hps.pdf"
+    },
+    {
+     "claim": "16. Chunk lengths fingerprint files despite encryption; 10,000 songs identified by first 2-3 compressed chunk sizes; >1.6 MB random file leaks at least 128 bits; attacks on Tarsnap, Borg, Restic, so secret chunking parameters alone are not a sound defence",
+     "verdict": "corrected",
+     "corrected_claim": "Chunk lengths leak through encryption and can fingerprint a file: in a 10,000-song Tarsnap test the first two or three compressed chunk sizes identified most songs, and the authors estimate a random file of at least 1.6 MB leaks at least 128 bits. The secret-parameter schemes actually deployed in Tarsnap, Borg and Restic (plus Bupstash and Duplicacy, per Truong et al.) can be broken under known- or chosen-plaintext assumptions. Keyed chunking is not unsound in principle: Truong et al. (ePrint 2025/558) give a provably secure keyed construction, costing about one AES evaluation per byte. They also warn that padding alone does not rescue a weak chunking scheme.",
+     "reason": "The quote and numbers match arXiv 2504.02095 (authors include Colin Percival of Tarsnap). The final inference is overgeneralised: the broken part is the specific algebraic, non-cryptographic keyed schemes, and the cited ETH/IBM work offers a secure keyed alternative. The relevance note's 'must be packed or padded, otherwise a relay can tell' therefore omits an option, and the blog says 'if your CDC algorithm is too weak, just padding won't save you'. The ePrint abstract page (2025/558) opened for me and confirms the five tools. The song test compared songs downloaded from a known repository, with exceptions for some albums sharing the same album art.",
+     "url": "https://arxiv.org/pdf/2504.02095"
+    }
+   ]
+  },
+  {
+   "facet": "container",
+   "findings": [
+    {
+     "claim": "No lossless compressor can shrink every file. By the counting argument at most a fraction 2^(m-n) of n-bit strings can be compressed to m bits, so fewer than 0.4% of strings can lose even one byte, and output that is already compressed looks random to its compressor. The cost of failure can be bounded to about one flag, by storing the input raw.",
+     "source_title": "Matt Mahoney, Data Compression Explained, section 1.1 No Universal Compression",
+     "url": "http://mattmahoney.net/dc/dce.html",
+     "quote": "Every compressor that can compress any input must also expand some of its input. However, the expansion never needs to be more than one symbol. Any compression algorithm can be modified by adding one bit to indicate that the rest of the data is stored uncompressed.",
+     "opened": true,
+     "relevance": "Hard limit for .air. Never promise that every file gets smaller. Gains on PDF/ZIP/DOCX/PNG/JPEG must come from undoing and remodelling the inner codec, or from data the receiver already has. Every chunk needs a mandatory 'stored' mode so worst-case expansion is a few header bytes.",
+     "conditions": "Mathematical argument over all binary strings, independent of hardware. The same source notes 'The counting argument applies to systems that would recursively compress their own output', and also that most real-world strings (text, images, software) are compressible.",
+     "year": "2013 (last-updated date not checked)"
+    },
+    {
+     "claim": "ZIP's structure makes parsers disagree: 1221 of 1225 parser pairs (50 parsers, 19 languages) showed at least one ambiguity across 14 types. The authors demonstrated secure-email-gateway bypass, Office document content spoofing and signature forgery.",
+     "source_title": "My ZIP isn't your ZIP: Identifying and Exploiting Semantic Gaps Between ZIP Parsers (USENIX Security 2025)",
+     "url": "https://www.usenix.org/system/files/usenixsecurity25-you.pdf",
+     "quote": "1221 out of a total of 1225 pairs of parsers are affected by at least one type of ambiguity, demonstrating the prevalence of inconsistencies across ZIP parsers.",
+     "opened": true,
+     "relevance": "Strongest evidence for a clean new container instead of extending ZIP. It also warns AirOne not to 'interpret and rebuild' an inner ZIP/DOCX by trusting one parser: keep the original bytes and verify a whole-file hash.",
+     "conditions": "Differential fuzzing with ZipDiff plus constructed samples. Counts mean 'at least one inconsistency type', not that each pair is exploitable in practice.",
+     "year": "2025"
+    },
+    {
+     "claim": "The same paper gives design rules for a new archive format: every part located unambiguously (no signature scanning), no redundant or conflicting metadata, explicit extension flags, and no security-relevant data in ignorable fields.",
+     "source_title": "My ZIP isn't your ZIP (USENIX Security 2025), section 7.2 'Better file format design'",
+     "url": "https://www.usenix.org/system/files/usenixsecurity25-you.pdf",
+     "quote": "Each part of a format must be unambiguously located. It is a bad idea to rely on fragile signature searching. • Conflicting data resolution should be clearly defined, ideally by avoiding redundant data in the first place.",
+     "opened": true,
+     "relevance": "Can be used almost directly as the .air v2 specification checklist: one authoritative index at a fixed-offset footer or header, critical versus ancillary chunk flags, reject on unknown critical chunk, reject overlapping or unreferenced bytes.",
+     "conditions": "Design recommendations from the authors, not a measured result. They also note that legitimate files (self-extracting ZIPs, APKs with signature data) look 'malformed', so strict rejection has a compatibility cost.",
+     "year": "2025"
+    },
+    {
+     "claim": "A non-recursive zip bomb expands 10 MB to 281 TB (over 28 million to 1) using only DEFLATE, by letting multiple directory entries point at overlapping file data. DEFLATE alone is capped at 1032:1.",
+     "source_title": "David Fifield, A better zip bomb (WOOT 2019)",
+     "url": "https://www.usenix.org/system/files/woot19-paper_fifield_0.pdf",
+     "quote": "The output size increases quadratically in the input size, reaching a compression ratio of over 28 million (10 MB → 281 TB) at the limits of the zip format.",
+     "opened": true,
+     "relevance": "Deduplication is by design 'many references to one chunk', which is this bomb's mechanism. An .air format with dedup, delta or receiver-side dictionaries therefore must declare total output size up front, cap output/input ratio and per-chunk size, limit reference depth, and enforce the limits before writing.",
+     "conditions": "Limits of the 32-bit zip format; Zip64 goes higher (the page lists 98 million for one example). Compatible with 'most zip parsers' at the time.",
+     "year": "2019"
+    },
+    {
+     "claim": "Transcoding compression formats in the middle of a network is itself an attack surface. All 11 CDNs tested were vulnerable to 'CDN-Convert' amplification: up to 1840x with a 1 MB gzip bomb, and about 4x to 11x with an ordinary angular.js file.",
+     "source_title": "Unveiling the Bandwidth Nightmare: CDN Compression Format Conversion Attacks",
+     "url": "https://arxiv.org/abs/2409.00712",
+     "quote": "We find all examined CDNs are vulnerable to CDN-Convert attacks, and the amplification factor is up to 1840 times in some cases.",
+     "opened": true,
+     "relevance": "Negative evidence for the 're-encode in transit / transformer' idea. Safer to transform at the endpoints (sender encodes, receiver restores), with relays only forwarding or selecting opaque hashed chunks. If a relay must transcode, it needs size, ratio and rate limits.",
+     "conditions": "HTTP Accept-Encoding gzip/br conversion on 11 commercial CDNs with one VPS origin in Singapore. The 1840x figure is Tencent with Brotli and a 1 MB zip bomb (570 B versus 1,049,276 B).",
+     "year": "2024"
+    },
+    {
+     "claim": "Ordinary DEFLATE streams decode slowly on one thread. On the Silesia corpus, one-core figures were: rapidgzip 0.153 GB/s, igzip 0.656 GB/s, zstd 0.820 GB/s. With 16 cores, pzstd reached 6.78 GB/s on multi-frame zstd files but only 0.882 GB/s on single-frame files.",
+     "source_title": "Rapidgzip: Parallel Decompression and Seeking in Gzip Files Using Cache Prefetching (HPDC 2023)",
+     "url": "https://arxiv.org/abs/2308.08955",
+     "quote": "Parallelization of gzip decompression is more difficult because, firstly, the position of each block is only known after decompressing the previous block. Secondly, to decompress a Deflate block, the last 32 KiB of decompressed data of the previous Deflate block have to be known.",
+     "opened": true,
+     "relevance": "'Faster than ZIP' is realistic for decompression, but mostly because of independent frames and multicore, not the codec name. Against the best single-thread inflate (igzip), zstd was only 1.2x faster. If .air restores an original DEFLATE stream bit-exactly, that re-encoding cost comes on top and is not measured here.",
+     "conditions": "Table 4: 2x AMD EPYC 7702, output to /dev/null, Silesia tarballs, default levels, zstd 1.5.4. gzip streams, not ZIP archives; a ZIP with many members can be parallelised per member. GNU gzip measured 157 MB/s on base64 data.",
+     "year": "2023"
+    },
+    {
+     "claim": "Independent blocks for random access cost density, and the cost depends heavily on block size. For seekable zstd: 10.06% at 4 KiB, 6.57% at 16 KiB, 2.83% at 64 KiB, 4.30% at 256 KiB, and -0.51% at 1 MiB.",
+     "source_title": "The Price of Random Access: Measuring Block Granularity Across Four Compressed Formats",
+     "url": "https://arxiv.org/abs/2609.16731",
+     "quote": "cutting a 254 MB archive into independently addressable 16 KiB units is 1.632% of the archive for an absolute-offset format against 6.57% for seekable zstd",
+     "opened": true,
+     "relevance": "Suggests frames of about 1 MiB as a starting default: random access and parallel decode at almost no size cost. Use smaller frames only for content that is actually seeked.",
+     "conditions": "One corpus only: human chr1 DNA (253.9 MB), Xeon 6973P-C, archive-size convention. Single-author preprint whose author also builds the competing format (ACEAPEX). DNA has short-range matches, so office/PDF data must be re-measured.",
+     "year": "2026"
+    },
+    {
+     "claim": "The Zstandard seekable format is a small, copyable design: independent zstd frames, then a seek table stored in a skippable frame at the end of the file, so normal zstd decoders still work. Entries are 8-12 bytes per frame, with an optional 32-bit XXH64 checksum.",
+     "source_title": "Zstandard Seekable Format specification v0.1.0",
+     "url": "https://raw.githubusercontent.com/facebook/zstd/dev/contrib/seekable_format/zstd_seekable_compression_format.md",
+     "quote": "This is done in a way that is compatible with the original Zstandard format by placing the seek table in a Zstandard skippable frame.",
+     "opened": true,
+     "relevance": "Copy the pattern: .air body as valid zstd frames plus an index in a skippable frame, so any zstd tool can recover the raw streams even if AirOne disappears. Add what it lacks: strong per-chunk hashes (the 32-bit checksum is not cryptographic), chunk types and codec IDs.",
+     "conditions": "Lives in zstd's contrib directory and is still version 0.1.0 dated 11/04/17. Size fields are 4 bytes each, so a frame is limited to under 4 GiB.",
+     "year": "2017"
+    },
+    {
+     "claim": "DwarFS shows what similarity ordering, segment dedup and per-category codecs achieve. 1139 Perl installs (47.49 GiB) shrank to 0.310 GiB, versus 1.219 GiB for 7zip -mx=7 and 12.17 GiB for tar.gz, compressing in 2m13s versus 23m27s for 7zip. Long-window zstd got most of that size gain on its own (0.387 GiB).",
+     "source_title": "DwarFS README performance comparison (v0.14.1)",
+     "url": "https://raw.githubusercontent.com/mhx/dwarfs/main/README.md",
+     "quote": "It groups similar files and removes duplication, so images are **often smaller** than a simple tar/zip, while reads stay snappy",
+     "opened": true,
+     "relevance": "Copy: categorise, group similar files, segment-dedup, then compress blocks, with a mountable/random-access layout. For AirOne the simplest first step is zstd long-distance matching over unpacked, similarity-ordered content.",
+     "conditions": "Author's own benchmark on extremely redundant data (many versions of the same software). On less redundant game audio (Sonniss, 3.072 GiB) the ratio was only 1.846 versus 1.362 for 7zip, helped by categorising audio for a dedicated codec. SquashFS decompressed faster in both tables. Do not generalise to one PDF or DOCX. The tar.zst used `--long=31 --ultra -22 -T0`.",
+     "year": "2025"
+    },
+    {
+     "claim": "An external index can add random access without changing the original file, so its digest and signatures stay valid. AWS SOCI cut a cold pull of a 1.3 GB image from about 20 s to 2.8 s (7.4x) with 1-3% index overhead. Lazy loading stops paying off at about 80% access density, and at 100% it was slower (0.8x).",
+     "source_title": "Seekable OCI: Lazy-Loading Container Images via Range-Request Indexing",
+     "url": "https://arxiv.org/abs/2607.06868",
+     "quote": "We measure a crossover at 80% access density: below this, lazy loading wins; above, parallel full pull is faster.",
+     "opened": true,
+     "relevance": "Offers a second .air mode: a sidecar index over an untouched ZIP/DOCX/gzip for instant partial opening. For ordinary sharing, where the receiver wants the whole file, lazy loading gives no benefit and parallel full transfer is the right default.",
+     "conditions": "EC2 m5.xlarge, ECR in the same region, containerd 1.7.27, SOCI v0.14.0; pull time only. End-to-end speedup was 4.9x at 5% access density. Written by the AWS team that ships it. Added RTT above 200 ms caused intermittent failures.",
+     "year": "2026"
+    },
+    {
+     "claim": "PDF signatures are computed over exact byte ranges that should cover the whole file, so any rewrite of those bytes (recompressing streams, moving objects) breaks verification. Only incremental updates preserve the signed bytes.",
+     "source_title": "PDF 32000-1:2008, section 12.8 Digital Signatures (Adobe-hosted copy)",
+     "url": "https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf",
+     "quote": "This range should be the entire file, including the signature dictionary but excluding the signature value itself (the Contents entry).",
+     "opened": true,
+     "relevance": "Decides the product: 'optimise the PDF' tools are not lossless for signed contracts and invoices. .air must reconstruct the original byte-for-byte (not just the same pages), check a SHA-256 of the original on expand, and fall back to stored/plain zstd if reconstruction differs.",
+     "conditions": "Normative text for PDF 1.7. That recompression breaks the signature is my inference from 'Differences in the digest values indicate that modifications have been made since the document was signed.'",
+     "year": "2008"
+    },
+    {
+     "claim": "Even a better codec inside a dominant format takes years and breaks old readers. ZIP has had a Zstandard method ID since 2020, but Python's zipfile only gained it in 3.14 and warns that some tools refuse such archives.",
+     "source_title": "Python documentation, zipfile module",
+     "url": "https://docs.python.org/3/library/zipfile.html",
+     "quote": "some tools (including older Python releases) do not support these compression methods, and may either refuse to process the ZIP file altogether, or fail to extract individual files.",
+     "opened": true,
+     "relevance": "Putting zstd inside a .zip is not a transparent upgrade, so it does not solve the 'receiver has no app' problem. A distinct .air extension with a clear fallback is more honest than a .zip that fails on some machines.",
+     "conditions": "APPNOTE.TXT 6.3.11 (opened) lists '93 - Zstandard (zstd) Compression' and '20 - deprecated (use method 93 for zstd)'. I could not confirm from a primary source whether Windows Explorer opens method-93 ZIPs.",
+     "year": "2020-2026"
+    },
+    {
+     "claim": "Native OS support arrives by adopting a permissive, already widespread library. Windows 11 gained .7z, .rar and .tar.zst reading in one update through libarchive, without password-protected archives.",
+     "source_title": "Microsoft Support, October 31, 2023 - KB5031455 preview",
+     "url": "https://support.microsoft.com/en-us/topic/october-31-2023-kb5031455-os-builds-22621-2506-and-22631-2506-preview-6513c5ec-c5a2-4aaf-97f5-44c13d29e0d4",
+     "quote": "This update adds native support for reading additional archive file formats using the libarchive open-source project",
+     "opened": true,
+     "relevance": "If the .air outer layer (or an export mode) is a plain .tar.zst, updated Windows 11 can open it with nothing installed. The long-term adoption route is a small, permissively licensed C/Rust decoder upstreamed to libarchive, not a Python-only tool.",
+     "conditions": "Windows 11 22H2/23H2 preview update, read support only at that time. Windows 10 and mobile systems are not covered by this source.",
+     "year": "2023"
+    },
+    {
+     "claim": "JPEG XL shows how adoption works. Chrome dropped its experiment after 2022, citing lack of ecosystem interest and insufficient incremental benefit, then shipped decoding in Chrome 155 (October 2026) after sustained developer demand and a memory-safe Rust decoder.",
+     "source_title": "Shipping JPEG XL in Chrome (Chrome for Developers); 2022 rationale quoted in The Register",
+     "url": "https://developer.chrome.com/blog/jpeg-xl-in-chrome.md.txt",
+     "quote": "Our decision to ship JPEG XL was based on consistent feedback and requests from web developers, most visible in the Interop Process",
+     "opened": true,
+     "relevance": "Two lessons for .air: a modest ratio gain does not win adoption, and a memory-safe decoder is part of the product. Also useful technically: the post lists 'lossless JPEG transcoding', so JXL-recompressed JPEGs could be previewed directly in new Chrome.",
+     "conditions": "2022 wording from https://www.theregister.com/2026/01/14/google_rekindles_relationship_with_jilted/ (opened): 'There is not enough interest from the entire ecosystem to continue experimenting with JPEG XL.' Decoding support only is announced.",
+     "year": "2026"
+    },
+    {
+     "claim": "Brotli inside PDF is the direct competitor on PDF size, with content-dependent gains and broken old readers. heise reports an average 20% saving over Deflate, but also a user test on 55 files with only about 4.5%, and says Acrobat Reader did not support it as of January 2026. PDFium announced default compile-in in September 2026.",
+     "source_title": "heise online, PDF standard gets Brotli compression for 20 percent smaller files",
+     "url": "https://heise.de/-11151618",
+     "quote": "For 55 test files, Brotli achieved a total size of 37.06 MB, while Deflate required 38.80 MB – an advantage of around 4.5 percent.",
+     "opened": true,
+     "relevance": "Sets a baseline .air must beat on PDFs, and an opening: a Brotli PDF is a different file (breaks signatures, needs new readers), while .air returns the original PDF that every reader opens. AirOne must also learn to parse BrotliDecode streams.",
+     "conditions": "Secondary source. The 4.5% result is from Hacker News users, not a controlled benchmark, and the 20% test corpus is not described. PDF Association pages returned 403. PDFium status from https://groups.google.com/g/pdfium/c/pi8bNKjstrE (opened): adds '~161 KiB to the binary size'.",
+     "year": "2026"
+    },
+    {
+     "claim": "A single self-extracting HTML file can remove the 'receiver needs an app' barrier, but range-request designs like Gwtar and SingleFileZ break when opened from local disk, and Cloudflare's proxy strips Range headers for text/html.",
+     "source_title": "Gwern, Gwtar: a static efficient single-file HTML format",
+     "url": "https://gwern.net/gwtar",
+     "quote": "Strangely, the biggest drawback of Gwtar turns out to be local viewing of HTML archives. SingleFileZ encounters the same issue: in the name of security ( origin / CORS / sandboxing), browsers will not execute certain requests in local HTML pages, so it will break",
+     "opened": true,
+     "relevance": "For an emailed or WhatsApp-shared .air.html, the payload must be embedded inline in the page rather than fetched from itself, then restored and hash-checked in JS/WASM. Range-based loading suits only the hosted-link mode.",
+     "conditions": "Author's own experience with his format, January 2026. MDN compatibility data (opened, raw.githubusercontent.com/mdn/browser-compat-data) shows DecompressionStream zstd only in Firefox 138, not Chrome or Safari, while deflate-raw is available in all three. So a zstd viewer must bundle a WASM decoder.",
+     "year": "2026"
+    },
+    {
+     "claim": "Self-extracting HTML looks like the known malware technique 'HTML smuggling', so mail filters may distrust it. Separately, Gmail blocks executables, .js files and password-protected archives with archived content.",
+     "source_title": "MITRE ATT&CK T1027.006 HTML Smuggling",
+     "url": "https://attack.mitre.org/techniques/T1027/006/",
+     "quote": "Adversaries may smuggle data and files past content filters by hiding malicious payloads inside of seemingly benign HTML files.",
+     "opened": true,
+     "relevance": "Negative evidence for the single-file HTML and self-extracting .exe routes over email. Prefer a hosted link or a static open-source web viewer at a stable URL; make .air.html optional; avoid .exe and .js.",
+     "conditions": "Gmail list from https://support.google.com/mail/answer/6590 (opened): it includes .exe, .js, .jar and 'Password-protected archives with archived content'; .html is not in the list I read. How often filters actually block such HTML was not measured.",
+     "year": "2026 (accessed)"
+    }
+   ],
+   "summary": "Yes, a new format is feasible, but only with a narrower promise: smaller for most files that hide DEFLATE or duplicate data, never larger than the original by more than a few bytes, and always restored bit-exactly. \"Every big file becomes small\" is mathematically impossible.\n\n**Why a new container is justified**\n- ZIP is ambiguous by design: 1221 of 1225 parser pairs disagree on something.\n- ZIP lets overlapping entries expand 10 MB to 281 TB.\n- An ordinary DEFLATE stream is hard to decode in parallel.\n- Putting zstd inside .zip is not transparent, because some tools refuse it.\n\n**What to copy**\n- Zstd seekable layout: independent frames plus an index in a skippable frame, so plain zstd tools can still recover the streams.\n- Frames of about 1 MiB as a starting default. Random access cost almost nothing at that size in one DNA-only test, versus 6.57% at 16 KiB.\n- DwarFS pipeline: categorise, group similar files, dedup segments, then pick a codec per category. Its largest gains come from very redundant sets, not single files.\n- SOCI-style sidecar index for opening part of an untouched file. It stops helping once about 80% of the content is read.\n\n**Safety rules for .air (my synthesis from the sources)**\n- One authoritative index at a fixed place, no duplicated metadata, and rejection of unknown critical chunks or overlapping bytes.\n- Total output size declared up front, with caps on expansion ratio, chunk size and reference depth.\n- SHA-256 of the original checked on expand, with fallback to stored or plain zstd if reconstruction differs. Signed PDFs require this because the signature covers exact bytes.\n- Transform at the sender and receiver, not in the middle: all 11 CDNs tested could be abused through format conversion, up to 1840x.\n\n**Adoption**\n- A modest ratio gain alone does not win. JPEG XL was dropped, then shipped in Chrome 155 only after sustained demand and a memory-safe decoder.\n- Windows 11 reads .tar.zst natively, so a .tar.zst export mode is a cheap fallback.\n- A single-file HTML viewer works only if the payload is embedded inline and a WASM zstd decoder is bundled. Email filters may distrust it, so a hosted viewer link is the safer default.\n- Brotli in PDF is the main competitor on PDF size, but it changes the file and older readers cannot open it.\n\n**Evidence limits:** several figures come from authors benchmarking their own tools (DwarFS, SOCI, ACEAPEX). The Brotli savings are second-hand because the PDF Association site returned 403. Zarr and HDF5 were not researched, pxar was only skimmed, and WebP adoption was not covered.",
+   "open_questions": [
+    "What is the density cost of 256 KiB, 1 MiB and 4 MiB zstd frames on real PDF, DOCX and ZIP content? The only measurement found is on human DNA.",
+    "Does Windows 11 File Explorer open .zip files whose members use method 93 (zstd)? No primary source was found, so this needs a direct test.",
+    "How often do Gmail, Outlook and WhatsApp block or strip a self-extracting .air.html file? This needs a real delivery test.",
+    "How large and how fast is a WASM viewer that bundles zstd plus bit-exact DEFLATE reconstruction, especially on low-end Android phones?",
+    "What does the published PDF Association Brotli specification say about savings, conformance and decoder limits? The site returned 403 in this session.",
+    "Does Adobe Acrobat Reader support BrotliDecode as of December 2026? The latest statement found is from January 2026.",
+    "What expansion-ratio and reference-depth caps stop bombs without rejecting legitimate highly redundant archives? DwarFS reached 153x on a legitimate dataset, so a simple 100x cap would be wrong.",
+    "What do the chunk layouts of Zarr v3, HDF5, 7z and pxar add beyond zstd seekable and DwarFS? This was not covered in depth.",
+    "How can receiver-side dedup avoid leaking which chunks the receiver already has? This was not researched here."
+   ],
+   "verdicts": [
+    {
+     "claim": "No lossless compressor can shrink every file; at most 2^(m-n) of n-bit strings compress to m bits; fewer than 0.4% can lose even one byte; failure cost bounded to about one flag.",
+     "verdict": "confirmed",
+     "reason": "Section 1.1 states the counting argument, the 2^(m-n) fraction, 'less than 0.4% of strings can be compressed by one byte', the added-bit trick and the recursive-compression sentence. The quote is verbatim. The page says 'Last update: Apr. 15, 2013', so the year is now checked. The bound is over all possible strings, not real files; the same section says most strings people care about are compressible.",
+     "url": "http://mattmahoney.net/dc/dce.html"
+    },
+    {
+     "claim": "ZIP parser ambiguity: 1221 of 1225 parser pairs (50 parsers, 19 languages), 14 types; gateway bypass, Office content spoofing, signature forgery demonstrated.",
+     "verdict": "confirmed",
+     "reason": "The PDF has all the numbers and the verbatim quote. The paper also covers nested JAR signature forgery and VS Code extension impersonation. As the finding already says, a counted pair has at least one inconsistency type and is not necessarily exploitable.",
+     "url": "https://www.usenix.org/system/files/usenixsecurity25-you.pdf"
+    },
+    {
+     "claim": "The same paper gives design rules for a new archive format (unambiguous location, no redundant or conflicting metadata, explicit extension flags, no security data in ignorable fields).",
+     "verdict": "corrected",
+     "reason": "The section 7.2 quote is verbatim and three of the four rules match. The metadata rule is overstated: the paper asks that conflict resolution be clearly defined, 'ideally by avoiding redundant data'. It does not ban redundancy. The note on self-extracting files and APK signature data is supported.",
+     "corrected_claim": "Section 7.2 recommends that a new archive format (1) locate every part unambiguously, without fragile signature searching, (2) clearly define how conflicting data is resolved, ideally by avoiding redundancy, (3) leave room for backward-compatible extensions and make it clear whether each one is enabled, and (4) keep security-sensitive data out of fields that may be silently ignored. These are author recommendations, not measured results.",
+     "url": "https://www.usenix.org/system/files/usenixsecurity25-you.pdf"
+    },
+    {
+     "claim": "Non-recursive zip bomb expands 10 MB to 281 TB (over 28 million to 1) using only DEFLATE and overlapping file data; DEFLATE alone is capped at 1032:1.",
+     "verdict": "confirmed",
+     "reason": "The abstract and Table 1 match: zblg.zip is 9,893,525 bytes and expands to 281,395,456,244,934 bytes, about 28 million to 1. The Zip64 example is 98 million (45,876,952 bytes to about 4.5 PB). The 1032 DEFLATE limit is stated. The compatible version uses quoted overlap, meaning local headers are wrapped in non-compressed DEFLATE blocks; plain full overlap has compatibility problems.",
+     "url": "https://www.usenix.org/system/files/woot19-paper_fifield_0.pdf"
+    },
+    {
+     "claim": "All 11 CDNs tested were vulnerable to CDN-Convert amplification: up to 1840x with a 1 MB gzip bomb and about 4x to 11x with angular.js.",
+     "verdict": "confirmed",
+     "reason": "Table IV: Tencent with br, 570 B versus 1,049,276 B, 1840.83x. Table III (angular.js): 3.85x to 10.84x. Eleven CDNs, one Singapore VPS origin, and the quote is verbatim. The factor compares CDN-origin traffic with client-CDN traffic, so the victim is origin bandwidth, not the receiver. It shows a risk in on-the-fly HTTP conversion at relays, not in all transcoding designs.",
+     "url": "https://arxiv.org/abs/2409.00712"
+    },
+    {
+     "claim": "Silesia one-core: rapidgzip 0.153, igzip 0.656, zstd 0.820 GB/s; with 16 cores pzstd 6.78 GB/s on multi-frame files but 0.882 GB/s on single-frame files.",
+     "verdict": "corrected",
+     "reason": "All five numbers match Table 4 and the 1.2x igzip comparison is in the text, so the figures stand. The framing is misleading: it omits that the same table shows ordinary gzip files also decode in parallel, at 1.86 GB/s with rapidgzip on 16 cores without an index and 4.25 GB/s with one. It also shows 0.153 GB/s is one tool's single-core speed, not DEFLATE's limit, since igzip is 4.3x faster on the same file.",
+     "corrected_claim": "Table 4 (Silesia tarballs, default levels, 2x EPYC 7702). One core: rapidgzip 0.153, igzip 0.656 and zstd 0.820 GB/s, so zstd is only 1.2x faster than the best single-thread inflate. 16 cores: pzstd 6.78 GB/s on files made by pzstd (multi-frame) but 0.882 GB/s on normal single-frame zstd files. Ordinary gzip files also parallelise with rapidgzip: 1.86 GB/s without an index and 4.25 GB/s with one.",
+     "url": "https://arxiv.org/abs/2308.08955"
+    },
+    {
+     "claim": "Seekable zstd independence cost: 10.06% at 4 KiB, 6.57% at 16 KiB, 2.83% at 64 KiB, 4.30% at 256 KiB, -0.51% at 1 MiB.",
+     "verdict": "corrected",
+     "reason": "The Table I numbers, the quote, the corpus (chr1, 253,935,557 bytes), the Xeon 6973P-C and the author's link to ACEAPEX all check out. The general wording 'depends heavily on block size' hides that the zstd curve is not monotone: 256 KiB is worse than 64 KiB, and the 1 MiB framed archive is smaller than the unframed one. The paper reports re-running both points but I found no full explanation. The 1 MiB default is therefore an extrapolation from one DNA file.",
+     "corrected_claim": "On one DNA file (human chr1, 253.9 MB), seekable zstd archives grew by 10.06% at 4 KiB, 6.57% at 16 KiB, 2.83% at 64 KiB and 4.30% at 256 KiB, and shrank by 0.51% at 1 MiB. The curve is not monotone. This is a single-author preprint by the developer of the competing format, so 1 MiB frames are a hypothesis to test on office and PDF data, not an established default.",
+     "url": "https://arxiv.org/abs/2609.16731"
+    },
+    {
+     "claim": "Zstandard seekable format: independent frames, seek table in a final skippable frame, 8-12 bytes per entry, optional 32-bit XXH64 checksum.",
+     "verdict": "confirmed",
+     "reason": "The spec matches: version 0.1.0 (11/04/17), 8-12 byte entries, 4-byte compressed and decompressed sizes, and a checksum equal to the least significant 32 bits of XXH64 of the uncompressed data. The quote is verbatim. The under-4-GiB-per-frame limit is a sound inference from the field width, not a sentence in the spec.",
+     "url": "https://raw.githubusercontent.com/facebook/zstd/dev/contrib/seekable_format/zstd_seekable_compression_format.md"
+    },
+    {
+     "claim": "DwarFS: 1139 Perl installs (47.49 GiB) to 0.310 GiB versus 1.219 GiB for 7zip -mx=7 and 12.17 GiB for tar.gz, in 2m13s versus 23m27s; zstd long window alone gave 0.387 GiB.",
+     "verdict": "confirmed",
+     "reason": "Every figure matches the README tables for v0.14.1, including Sonniss (1.846 versus 1.362) and SquashFS decompressing fastest in both tables that include it. The 0.310 GiB and 2m13s figures are for DwarFS with lzma; DwarFS with zstd gave 0.352 GiB in 5m03s. tar.zst took 8m06s to compress. I did not verify the 2025 date.",
+     "url": "https://raw.githubusercontent.com/mhx/dwarfs/main/README.md"
+    },
+    {
+     "claim": "SOCI cut a cold pull of a 1.3 GB image from about 20 s to 2.8 s (7.4x) with 1-3% index overhead; crossover at about 80% access density; 0.8x at 100%.",
+     "verdict": "corrected",
+     "reason": "The numbers and quote are right and the authors are AWS. However, the claim merges two experiments. The 7.4x figure is pull time only on a real 1.3 GB python-flask image. The 80% crossover, the 0.8x and the 4.9x come from a separate synthetic 1 GB image with 1000 files, measuring pull plus startup.",
+     "corrected_claim": "SOCI cut pull time (not end-to-end time) for a 1.3 GB Python image from about 20 s to 2.8 s (7.4x), with an external index of about 1-3% of compressed size and an unchanged image digest. In a separate test on a synthetic 1 GB, 1000-file image, total time including startup was 4.9x better at 5% access density, broke even at about 80%, and was slower (0.8x) at 100%.",
+     "url": "https://arxiv.org/abs/2607.06868"
+    },
+    {
+     "claim": "PDF signatures are computed over exact byte ranges that should cover the whole file, so rewriting those bytes breaks verification; only incremental updates preserve the signed bytes.",
+     "verdict": "confirmed",
+     "reason": "Section 12.8 has the verbatim quote and the digest-mismatch sentence. NOTE 1 says that saving by incremental update preserves the data in the original signature's byte range. Two nuances: the spec says 'should', so other ranges are allowed but not recommended, and 'only' incremental updates is an inference. Preserved bytes also do not guarantee acceptance, because DocMDP and FieldMDP rules can still flag the changes.",
+     "url": "https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf"
+    },
+    {
+     "claim": "ZIP has had a Zstandard method ID since 2020, but Python zipfile only gained it in 3.14 and warns that some tools refuse such archives.",
+     "verdict": "confirmed",
+     "reason": "The Python docs say ZIP_ZSTANDARD was added in 3.14, that the ZIP spec has included Zstandard since 2020, and give the compatibility warning verbatim. APPNOTE 6.3.11 lists method 93 as zstd and method 20 as deprecated. 'Takes years' is a fair reading, but it is an inference from one library. Windows Explorer support remains unverified.",
+     "url": "https://docs.python.org/3/library/zipfile.html"
+    },
+    {
+     "claim": "Windows 11 gained .7z, .rar and .tar.zst reading in one update through libarchive, without password-protected archives.",
+     "verdict": "confirmed",
+     "reason": "KB5031455 (October 31, 2023 preview, Windows 11 22H2 and 23H2) lists .tar, .tar.gz, .tar.bz2, .tar.zst, .tar.xz, .tgz, .tbz2, .tzst, .txz, .rar and .7z via libarchive, and says password-encrypted files are not supported. The quote is verbatim. The general rule that OS support arrives by adopting a permissive library is an inference from this single case.",
+     "url": "https://support.microsoft.com/en-us/topic/october-31-2023-kb5031455-os-builds-22621-2506-and-22631-2506-preview-6513c5ec-c5a2-4aaf-97f5-44c13d29e0d4"
+    },
+    {
+     "claim": "Chrome dropped its JPEG XL experiment after 2022, citing lack of ecosystem interest and insufficient incremental benefit, then shipped decoding in Chrome 155 (October 2026) after developer demand and a memory-safe Rust decoder.",
+     "verdict": "corrected",
+     "reason": "The substance is right. The Chrome post is dated October 6, 2026 and names Chrome 155 and the Rust decoder jxl-rs. Chromium's schedule API gives Chrome 155 stable as 2026-10-06. The Register carries both 2022 reasons. The date wording is off: The Register places the decision in 2022, not after it.",
+     "corrected_claim": "In 2022 Chrome decided to drop its experimental JPEG XL support, citing insufficient ecosystem interest and insufficient incremental benefit. It then shipped decoding in Chrome 155 (stable October 6, 2026), crediting consistent requests from web developers and using jxl-rs, a pure Rust decoder.",
+     "url": "https://developer.chrome.com/blog/jpeg-xl-in-chrome.md.txt"
+    },
+    {
+     "claim": "Brotli in PDF: heise reports an average 20% saving but only about 4.5% in a 55-file user test; Acrobat Reader lacked support in January 2026; PDFium announced default compile-in in September 2026.",
+     "verdict": "corrected",
+     "reason": "The heise figures, quote and Acrobat statement match (January 23, 2026). The PDFium part is incomplete and out of date. The September 16 post only said it would happen soon. Change 151650 was merged on October 29, 2026, and its commit message says Brotli 'remains disabled at runtime' unless m_BrotliEnabled is set to true. So compiled-in does not mean on by default. I did not open the original PDF Association page or the Hacker News comment.",
+     "corrected_claim": "heise (secondary source, January 23, 2026) reports an average 20% saving over Deflate, and a Hacker News user test on 55 files with about 4.5% (37.06 MB versus 38.80 MB). It says Acrobat Reader did not support Brotli PDFs at that time. PDFium announced default compile-in on September 16, 2026 and merged it on October 29, 2026, but Brotli decoding stays disabled at runtime unless the embedder enables it.",
+     "url": "https://pdfium-review.googlesource.com/c/pdfium/+/151650"
+    },
+    {
+     "claim": "Self-extracting HTML can remove the app barrier, but range-request designs like Gwtar and SingleFileZ break when opened from local disk, and Cloudflare strips Range headers for text/html. Conditions: DecompressionStream zstd is in Firefox 138.",
+     "verdict": "corrected",
+     "reason": "The quote and the Cloudflare behaviour are in the source, but two points are wrong. First, SingleFileZ is not a range-request design: Gwern describes it as a ZIP-compressed SingleFile variant that is static and single-file but not efficient. It shares the local-file problem because the page has to request itself. Second, MDN data marks Firefox 138 zstd as behind the preference dom.compression_streams.zstd.enabled, so per that data no major browser has it on by default. Gwern also gives a Cloudflare workaround, serving the file as x-gwtar.",
+     "corrected_claim": "HTML archives that must request their own file, such as Gwtar (range requests) and SingleFileZ (ZIP-compressed, not range-based), break when opened from local disk because of browser origin rules. Cloudflare's proxy strips Range headers for text/html, which Gwern works around with the MIME type x-gwtar. MDN compatibility data shows zstd in DecompressionStream only in Firefox 138+ behind a preference, and not in Chrome or Safari, while deflate-raw works in all three. A zstd viewer therefore needs its own decoder everywhere.",
+     "url": "https://gwern.net/gwtar"
+    },
+    {
+     "claim": "Self-extracting HTML looks like the malware technique 'HTML smuggling'; Gmail blocks executables, .js files and password-protected archives with archived content.",
+     "verdict": "confirmed",
+     "reason": "The MITRE T1027.006 quote is verbatim (created May 20, 2021, last modified May 12, 2026). The Gmail page lists .exe, .js, .jar and 'Password-protected archives with archived content', and .html is not in the list. Gmail also blocks these types when found inside archives such as .zip or .tgz. That filters distrust self-extracting HTML is a reasonable inference, not a measured result.",
+     "url": "https://attack.mitre.org/techniques/T1027/006/"
+    }
+   ]
+  }
+ ]
+}

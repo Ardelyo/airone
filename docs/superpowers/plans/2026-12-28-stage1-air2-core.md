@@ -111,3 +111,8 @@ airone/core/air2.py    satu-satunya tempat Python memanggil airone_core
 
 - [x] Skrip ukur korpus; README dan CHANGELOG memakai angka yang terukur
 - [x] Peninjauan segar atas seluruh cabang; perbaiki; push
+
+**Catatan:** peninjau menemukan delapan hal, semuanya diperbaiki. Yang terberat: keluaran
+debug pustaka preflate-rs ikut tertulis ke stdout, `--max-output` tidak membatasi file AIR1
+dan AIRSTREAM1 yang berbohong soal ukurannya, dan file kecil buatan khusus bisa membuat
+proses macet. CI baru belum pernah berjalan di GitHub, jadi Windows dan macOS belum diuji.

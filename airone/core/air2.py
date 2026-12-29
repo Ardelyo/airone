@@ -91,6 +91,8 @@ def decompress(
     """Restore the AIR2 file *src*, which must be seekable. Return the original size."""
     if airone_core is None:
         raise DecompressionError(CORE_MISSING)
+    if max_output is not None:
+        max_output = min(max_output, 2**64 - 1)  # sizes in the format have 64 bits
     try:
         size = airone_core.original_size(src.read(_HEADER))
         src.seek(0)
@@ -99,7 +101,7 @@ def decompress(
         with atomic_write(output_path) as out:
             return airone_core.unpack(src, out, max_output, progress)
     except airone_core.CoreError as exc:
-        raise DecompressionError(str(exc)) from exc
+        raise DecompressionError(str(exc.args[0])) from exc
 
 
 def _check_space(output_path: str, needed: int) -> None:

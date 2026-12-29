@@ -369,7 +369,10 @@ def test_command_line(tmp_path, docx):
     command = ["decompress", f"{docx}.air", "-o", str(out)]
     result = CliRunner().invoke(cli, [*command, "--max-output", "10"])
     assert result.exit_code != 0
-    assert "more than allowed" in result.output
+    size = docx.stat().st_size
+    assert f"Error: The original file has {size} bytes, more than allowed\n" in result.output
     assert not out.exists()
-    assert CliRunner().invoke(cli, command).exit_code == 0
+    for limit in ([], ["--max-output", str(10**30)]):
+        result = CliRunner().invoke(cli, [*command, *limit])
+        assert result.exit_code == 0, result.output
     assert hashlib.sha256(out.read_bytes()).digest() == original

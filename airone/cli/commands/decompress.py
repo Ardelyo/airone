@@ -18,7 +18,8 @@ from airone.orchestrator.orchestrator import AirOneConfig
     "--max-output",
     type=click.IntRange(min=0),
     metavar="BYTES",
-    help="Refuse files whose original is larger than this. For files from strangers.",
+    help="Refuse files whose original is larger than this. For files from strangers. "
+    "Also refuses some JSON files, and images and PDFs from older versions.",
 )
 @click.option("--verbose", is_flag=True, help="Verbose output")
 def decompress_command(

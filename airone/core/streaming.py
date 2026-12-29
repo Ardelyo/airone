@@ -201,11 +201,20 @@ class StreamingCompressor:
         manifest, stream_data = self._unpackage(input_path)
         check_size(manifest.total_original_size, max_output)
         bytes_written = 0
+        position = 0
 
         with atomic_write(output_path) as out:
             for i, record in enumerate(manifest.windows):
                 # What the windows claim is not trusted, only the total that was checked
                 room = manifest.total_original_size - bytes_written
+                # Overlapping windows would make a small file as much work as a huge one
+                if (
+                    record.stream_offset != position
+                    or not isinstance(record.compressed_size, int)
+                    or record.compressed_size < 1
+                ):
+                    raise DecompressionError("The stream is damaged: windows are out of order.")
+                position += record.compressed_size
                 decompressed = self._decompress_window(stream_data, record, room)
 
                 out.write(decompressed)

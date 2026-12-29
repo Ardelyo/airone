@@ -149,12 +149,26 @@ step. These limits hold for every whole stream and for every part of a long one:
 | One search | 4,096 steps |
 | Whole stream or part | 4,096 steps, plus 64 per byte of its content |
 
-A writer that would exceed them stores the stream as it is.
+A JPEG operation is limited by the length of its JPEG, because a Lepton file of a few
+hundred bytes can describe a huge empty image:
+
+| Per byte of the JPEG | Limit |
+|---|---:|
+| Pixels (width times height) | 512 |
+| Blocks times scans, for a progressive image | 96 |
+
+The JPEG header and the data after the image may each be as long as the JPEG. The
+limits of the `lepton_jpeg` library still hold: 16,386 × 16,386 pixels, 4,096 scans, and
+2^26 blocks times scans.
+
+A writer that would exceed any of these stores the stream or image as it is.
 
 The output of all groups adds up to the original size in the header.
 
 There is no limit on the original size. A program that opens files from strangers
-should set one, because a small file can describe a very large original. The
+should set one, because a small file can describe a very large original. It should
+also set a time limit: the limits above bound the memory and the work per group, but a
+file made for that purpose can still need about five seconds for each group. The
 hashes detect damage; they do not prove who made the file.
 
 ## DEFLATE recipe, version 1

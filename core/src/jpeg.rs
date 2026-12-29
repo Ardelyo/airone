@@ -9,17 +9,13 @@ use lepton_jpeg::{EnabledFeatures, SingleThreadPool};
 
 use crate::{catch_panic, limits, recipe::MEMORY_UNIT};
 
-/// Everything that a JPEG decodes to must fit in one group.
-const MAX_FILE: u32 = limits::BUILT as u32;
-
 static SINGLE_THREAD: SingleThreadPool = SingleThreadPool {};
 
 /// Returns `None` if this image cannot be stored in Lepton form.
 pub fn encode(jpeg: &[u8], memory_units: usize) -> Option<Vec<u8>> {
     let features = EnabledFeatures {
         max_jpeg_coefficient_bytes: memory_units as u64 * MEMORY_UNIT,
-        max_jpeg_file_size: MAX_FILE,
-        ..EnabledFeatures::compat_lepton_vector_write()
+        ..limited(EnabledFeatures::compat_lepton_vector_write(), jpeg.len())
     };
     let _memory = MEMORY.reserve(memory_units);
     catch_panic(|| {
@@ -39,8 +35,7 @@ pub fn encode(jpeg: &[u8], memory_units: usize) -> Option<Vec<u8>> {
 pub fn decode(lepton: &[u8], output_len: usize, memory_units: usize) -> Option<Vec<u8>> {
     let features = EnabledFeatures {
         max_jpeg_coefficient_bytes: memory_units as u64 * MEMORY_UNIT,
-        max_jpeg_file_size: MAX_FILE,
-        ..EnabledFeatures::compat_lepton_vector_read()
+        ..limited(EnabledFeatures::compat_lepton_vector_read(), output_len)
     };
     let _memory = MEMORY.reserve(memory_units);
     catch_panic(|| {
@@ -57,6 +52,19 @@ pub fn decode(lepton: &[u8], output_len: usize, memory_units: usize) -> Option<V
         .ok()?;
         (output.data.len() == output_len).then_some(output.data)
     })
+}
+
+/// Allows work and memory in proportion to the length of the JPEG. Otherwise a few
+/// bytes could describe a huge empty image, which takes seconds. These limits are part
+/// of the format.
+fn limited(features: EnabledFeatures, len: usize) -> EnabledFeatures {
+    let len = len.min(limits::BUILT) as u64;
+    EnabledFeatures {
+        max_jpeg_file_size: len as u32,
+        max_jpeg_pixels: features.max_jpeg_pixels.min(limits::JPEG_PIXELS * len),
+        max_jpeg_work_units: features.max_jpeg_work_units.min(limits::JPEG_WORK * len),
+        ..features
+    }
 }
 
 struct Limited {

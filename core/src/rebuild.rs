@@ -50,17 +50,34 @@ struct LongStream {
 }
 
 impl Rebuilder {
+    /// Returns the output of every operation. Stops soon after the first failure.
+    pub fn rebuild<'a>(
+        &mut self,
+        pool: &rayon::ThreadPool,
+        group: &'a Group,
+    ) -> Result<Vec<Cow<'a, [u8]>>> {
+        self.run(pool, group)
+    }
+
     /// Returns the output of every operation, or why it failed.
-    pub fn run<'a>(
+    pub fn try_each<'a>(
         &mut self,
         pool: &rayon::ThreadPool,
         group: &'a Group,
     ) -> Vec<Result<Cow<'a, [u8]>>> {
+        self.run(pool, group)
+    }
+
+    fn run<'a, C>(&mut self, pool: &rayon::ThreadPool, group: &'a Group) -> C
+    where
+        C: FromParallelIterator<Result<Cow<'a, [u8]>>> + Send,
+    {
         let mut unused = group.lanes.each_ref().map(|lane| &lane[..]);
         if let [Op::Deflate(d)] = &group.ops[..]
             && d.part != Part::Whole
         {
-            return vec![self.long_part(d, &mut unused).map(Cow::Owned)];
+            let output = self.long_part(d, &mut unused).map(Cow::Owned);
+            return rayon::iter::once(output).collect();
         }
         self.long_stream = None;
         let tasks = assign(&group.ops, &mut unused);

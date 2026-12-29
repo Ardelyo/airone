@@ -217,7 +217,6 @@ fn whole(
 
 #[test]
 fn every_rule_of_a_recipe_is_enforced() {
-    const MIB: usize = 1 << 20;
     let raw = |lane, len| Op::Raw { lane, len };
     let one = |op: Op| Parts::new(1, &[(0, vec![1])], &[op]);
     let leaf = || whole(1, 0, 1, Content::Lane(0));
@@ -354,8 +353,24 @@ fn every_rule_of_a_recipe_is_enforced() {
 /// more for hours.
 #[test]
 fn a_recipe_cannot_ask_for_endless_searching() {
-    let error = try_unpack(include_bytes!("data/slow.air")).unwrap_err();
-    assert!(error.to_string().contains("cannot be rebuilt"));
+    // The second file exceeds the limit with its very last match
+    for file in [
+        &include_bytes!("data/slow.air")[..],
+        include_bytes!("data/one_search_more.air"),
+    ] {
+        let error = try_unpack(file).unwrap_err();
+        assert!(error.to_string().contains("cannot be rebuilt"));
+    }
+}
+
+/// 545 bytes with 100 images of 10,000 x 10,000 empty pixels, cut off after two bytes.
+/// Decoding all of them takes 45 seconds.
+#[test]
+fn images_cannot_be_much_larger_than_their_jpeg() {
+    let start = std::time::Instant::now();
+    let error = try_unpack(include_bytes!("data/empty_images.air")).unwrap_err();
+    assert!(error.to_string().contains("a JPEG image cannot be rebuilt"));
+    assert!(start.elapsed().as_secs() < 10);
 }
 
 #[test]

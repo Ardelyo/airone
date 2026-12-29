@@ -7,7 +7,10 @@
 use crate::{
     bit_helper::bit_length,
     deflate::{deflate_constants, deflate_reader::DeflateContents},
-    estimator::{add_policy_estimator::DictionaryAddPolicy, preflate_parse_config::{MatchingType, SLOW_PREFLATE_PARSER_SETTINGS}},
+    estimator::{
+        add_policy_estimator::DictionaryAddPolicy,
+        preflate_parse_config::{MatchingType, SLOW_PREFLATE_PARSER_SETTINGS},
+    },
     hash_algorithm::HashAlgorithm,
     preflate_error::Result,
     preflate_input::PlainText,
@@ -145,7 +148,8 @@ impl TokenPredictorParameters {
     /// Makes parameters that were estimated from the beginning of a stream usable for
     /// the rest of it, which can contain matches of a kind that has not occurred yet.
     pub fn for_open_end(self) -> Self {
-        if self.strategy == PreflateStrategy::Default {
+        // Without short matches, the hash function is only a guess
+        if self.strategy == PreflateStrategy::Default && self.min_len <= 4 {
             return Self {
                 very_far_matches_detected: true,
                 window_bits: 15,

@@ -281,7 +281,12 @@ impl Writer<'_> {
         let written = self.pool.install(|| Group::from_blocks(&blocks))?;
         let mut wrong = Vec::new();
         let mut rest = source;
-        for (i, output) in self.rebuilder.run(&self.pool, &written).iter().enumerate() {
+        for (i, output) in self
+            .rebuilder
+            .try_each(&self.pool, &written)
+            .iter()
+            .enumerate()
+        {
             let (expected, after) = rest.split_at(written.ops[i].output_len());
             rest = after;
             if !matches!(output, Ok(data) if data[..] == *expected) {
@@ -315,7 +320,8 @@ impl Writer<'_> {
 }
 
 /// Stores the stream at the start of `input` in several groups. Stops early if a part
-/// cannot be handled; what is left is then stored like any other data.
+/// cannot be handled or would get larger; what is left is then stored like any other
+/// data.
 fn long_stream(
     input: &mut Input,
     writer: &mut Writer,
@@ -337,16 +343,14 @@ fn long_stream(
         let is_last = processor.is_done();
         let is_first = lane.is_none();
 
-        if is_first {
-            let worth_it = unwrap::is_worth_it(
-                unwrap::compressed_len(content),
-                content.len(),
-                result.corrections.len(),
-                stream_len,
-            );
-            if !worth_it {
-                return Ok(());
-            }
+        let worth_it = unwrap::is_worth_it(
+            unwrap::compressed_len(content),
+            content.len(),
+            result.corrections.len(),
+            stream_len,
+        );
+        if !worth_it {
+            return Ok(());
         }
         let lane = *lane.get_or_insert_with(|| plan::classify(content, stream.xml, stream.zlib));
         adler.write_slice(content);

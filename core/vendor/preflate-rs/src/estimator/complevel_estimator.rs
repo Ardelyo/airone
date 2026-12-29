@@ -47,29 +47,47 @@ pub fn estimate_preflate_comp_level(
     let mut candidates: Vec<Box<dyn HashTableDepthEstimator>> = Vec::new();
 
     if min_len == 3 {
-        candidates.push(new_depth_estimator(HashAlgorithm::MiniZFast));
+        candidates.push(new_depth_estimator(
+            HashAlgorithm::MiniZFast,
+            plain_text.len(),
+        ));
 
         for (hash_shift, hash_mask) in [(5, 32767), (4, 2047), (mem_hash_shift, mem_hash_mask)] {
-            candidates.push(new_depth_estimator(HashAlgorithm::Zlib {
-                hash_mask,
-                hash_shift,
-            }));
+            candidates.push(new_depth_estimator(
+                HashAlgorithm::Zlib {
+                    hash_mask,
+                    hash_shift,
+                },
+                plain_text.len(),
+            ));
         }
 
         // LibFlate4 candidate
-        candidates.push(new_depth_estimator(HashAlgorithm::Libdeflate4));
+        candidates.push(new_depth_estimator(
+            HashAlgorithm::Libdeflate4,
+            plain_text.len(),
+        ));
 
         // RandomVector candidate
-        candidates.push(new_depth_estimator(HashAlgorithm::RandomVector));
+        candidates.push(new_depth_estimator(
+            HashAlgorithm::RandomVector,
+            plain_text.len(),
+        ));
     } else {
         // Libflate4 fast (only 4 bytes or more)
-        candidates.push(new_depth_estimator(HashAlgorithm::Libdeflate4Fast));
+        candidates.push(new_depth_estimator(
+            HashAlgorithm::Libdeflate4Fast,
+            plain_text.len(),
+        ));
 
         // ZlibNG candidate
-        candidates.push(new_depth_estimator(HashAlgorithm::ZlibNG));
+        candidates.push(new_depth_estimator(HashAlgorithm::ZlibNG, plain_text.len()));
 
         // Crc32c candidate
-        candidates.push(new_depth_estimator(HashAlgorithm::Crc32cHash));
+        candidates.push(new_depth_estimator(
+            HashAlgorithm::Crc32cHash,
+            plain_text.len(),
+        ));
     }
 
     run_depth_candidates(add_policy, deflate_contents, plain_text, &mut candidates);

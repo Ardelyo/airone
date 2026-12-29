@@ -390,7 +390,10 @@ impl TokenPredictor {
 
         // rust aborts on OOM, so check before we allocate to avoid crashing the process
         let mut tokens = Vec::new();
-        if tokens.try_reserve_exact(blocksize.min(input.remaining()) as usize).is_err() {
+        if tokens
+            .try_reserve_exact(blocksize.min(input.remaining()) as usize)
+            .is_err()
+        {
             return err_exit_code(ExitCode::OutOfMemory, "Out of memory");
         }
 
@@ -469,6 +472,7 @@ impl TokenPredictor {
             freq.commit_token(&DeflateToken::Reference(predicted_ref));
             tokens.push(DeflateToken::Reference(predicted_ref));
         }
+        self.check_steps()?;
 
         let huffman_type = if bt == BT_STATICHUFF {
             DeflateHuffmanType::Static

@@ -225,9 +225,12 @@ impl<H: HashChain + 'static> HashChainHolder for HashChainHolderImpl<H> {
         let best_len = target_reference.len();
         let mut hops = 0;
 
-        let cur_max_dist = std::cmp::min(input.pos(), self.window_bytes);
+        let cur_max_dist = std::cmp::min(input.pos(), u64::from(self.window_bytes)) as u32;
 
-        for dist in self.count(self.hash.iterate::<0>(input)).take(MAX_CHAIN as usize) {
+        for dist in self
+            .count(self.hash.iterate::<0>(input))
+            .take(MAX_CHAIN as usize)
+        {
             if dist > cur_max_dist {
                 break;
             }
@@ -259,10 +262,13 @@ impl<H: HashChain + 'static> HashChainHolder for HashChainHolderImpl<H> {
             return err_exit_code(ExitCode::RecompressFailed, "not enough data left to match");
         }
 
-        let cur_max_dist = std::cmp::min(input.pos(), self.window_bytes);
+        let cur_max_dist = std::cmp::min(input.pos(), u64::from(self.window_bytes)) as u32;
         let mut current_hop = 0;
 
-        for dist in self.count(self.hash.iterate::<0>(input)).take(MAX_CHAIN as usize) {
+        for dist in self
+            .count(self.hash.iterate::<0>(input))
+            .take(MAX_CHAIN as usize)
+        {
             if dist > cur_max_dist {
                 break;
             }
@@ -291,7 +297,7 @@ impl<H: HashChain + 'static> HashChainHolder for HashChainHolderImpl<H> {
 
         self.hash.update_hash(
             input.cur_chars(-(length as i32)),
-            input.pos() - length,
+            input.pos() - u64::from(length),
             length,
         );
     }
@@ -345,8 +351,8 @@ impl<H: HashChain> HashChainHolderImpl<H> {
         max_depth: u32,
         input: &PreflateInput,
     ) -> MatchResult {
-        let start_pos = input.pos() + OFFSET;
-        let max_len = std::cmp::min(input.total_length() - start_pos, MAX_MATCH);
+        let start_pos = input.pos() + u64::from(OFFSET);
+        let max_len = std::cmp::min(input.total_length() - start_pos, u64::from(MAX_MATCH)) as u32;
         if max_len
             < std::cmp::max(
                 prev_len + 1,
@@ -356,7 +362,7 @@ impl<H: HashChain> HashChainHolderImpl<H> {
             return MatchResult::NoInput;
         }
 
-        let max_dist_to_start = start_pos
+        let max_dist_to_start = start_pos.min(1 << 16) as u32
             - if self.params.matches_to_start_detected {
                 0
             } else {

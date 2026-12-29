@@ -46,6 +46,10 @@ pub mod limits {
     pub const OPERATIONS: usize = 1 << 18;
     pub const DEPTH: usize = 4;
     pub const JPEG_MEMORY: u64 = 192 * MIB as u64;
+    /// Pixels per byte of a JPEG. An empty progressive image has close to 512.
+    pub const JPEG_PIXELS: u64 = 512;
+    /// Blocks times scans of a progressive JPEG, per byte.
+    pub const JPEG_WORK: u64 = 96;
 }
 
 #[derive(Debug)]

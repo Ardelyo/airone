@@ -4,6 +4,11 @@
  *  This software incorporates material from third parties. See NOTICE.txt for details.
  *--------------------------------------------------------------------------------------------*/
 
+use std::{
+    cell::RefCell,
+    ops::{Deref, DerefMut},
+};
+
 use default_boxed::DefaultBoxed;
 
 use crate::{
@@ -45,9 +50,9 @@ impl InternalPosition {
 }
 
 impl InternalPosition {
-    fn from_absolute(pos: u32, total_shift: i32) -> Self {
+    fn from_absolute(pos: u64, total_shift: i64) -> Self {
         Self {
-            pos: u16::try_from(pos as i32 - total_shift).unwrap(),
+            pos: u16::try_from(pos as i64 - total_shift).unwrap(),
         }
     }
 }
@@ -67,6 +72,61 @@ struct HashTable {
     /// all the potential matches for a given hash. The value points to previous
     /// position in the chain, or 0 if there are no more matches.
     prev: [InternalPosition; 65536],
+}
+
+thread_local! {
+    /// Tables that are not in use. Allocating new ones for every stream fragments the
+    /// heap: 65,536 tiny streams took 11 GB with glibc.
+    static UNUSED: RefCell<Vec<Box<HashTable>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The most tables that one stream needs.
+const MAX_UNUSED: usize = 2;
+
+/// An empty hash table that is used again for the next stream.
+struct ReusedTable(Option<Box<HashTable>>);
+
+impl ReusedTable {
+    fn new() -> Self {
+        let unused = UNUSED.with_borrow_mut(Vec::pop);
+        Self(Some(match unused {
+            Some(mut table) => {
+                table.head.fill(InternalPosition::default());
+                table.prev.fill(InternalPosition::default());
+                table
+            }
+            None => HashTable::default_boxed(),
+        }))
+    }
+}
+
+impl Drop for ReusedTable {
+    fn drop(&mut self) {
+        let table = self.0.take();
+        // Fails only while the thread ends
+        let _ = UNUSED.try_with(|unused| {
+            let mut unused = unused.borrow_mut();
+            if unused.len() < MAX_UNUSED {
+                unused.extend(table);
+            }
+        });
+    }
+}
+
+impl Deref for ReusedTable {
+    type Target = HashTable;
+
+    #[inline(always)]
+    fn deref(&self) -> &HashTable {
+        self.0.as_ref().unwrap()
+    }
+}
+
+impl DerefMut for ReusedTable {
+    #[inline(always)]
+    fn deref_mut(&mut self) -> &mut HashTable {
+        self.0.as_mut().unwrap()
+    }
 }
 
 impl HashTable {
@@ -134,15 +194,15 @@ pub trait HashChain {
         input: &PreflateInput,
     ) -> impl Iterator<Item = u32> + 'a;
 
-    fn update_hash(&mut self, input: &[u8], pos: u32, length: u32);
+    fn update_hash(&mut self, input: &[u8], pos: u64, length: u32);
 
     fn checksum(&self, checksum: &mut DebugHash);
 }
 
 /// Default hash chain for a given hash function periodically normalizes the hash table
 pub struct HashChainDefault<H: HashImplementation> {
-    hash_table: Box<HashTable>,
-    total_shift: i32,
+    hash_table: ReusedTable,
+    total_shift: i64,
     hash: H,
 }
 
@@ -153,7 +213,7 @@ impl<H: HashImplementation> HashChainDefault<H> {
         // offset would be zero and so it would get missed
         HashChainDefault {
             total_shift: -8,
-            hash_table: HashTable::default_boxed(),
+            hash_table: ReusedTable::new(),
             hash: hash,
         }
     }
@@ -163,7 +223,7 @@ impl<H: HashImplementation> HashChainDefault<H> {
 
         self.hash_table.reshift::<DELTA>();
 
-        self.total_shift += DELTA as i32;
+        self.total_shift += DELTA as i64;
     }
 }
 
@@ -174,7 +234,7 @@ impl<H: HashImplementation> HashChain for HashChainDefault<H> {
         input: &PreflateInput,
     ) -> impl Iterator<Item = u32> + 'a {
         let ref_pos: InternalPosition =
-            InternalPosition::from_absolute(input.pos() + OFFSET, self.total_shift);
+            InternalPosition::from_absolute(input.pos() + u64::from(OFFSET), self.total_shift);
 
         // if we have a match that needs to be inserted at the head first before
         // we start walking the chain
@@ -234,10 +294,10 @@ impl<H: HashImplementation> HashChain for HashChainDefault<H> {
     }
 
     #[inline]
-    fn update_hash(&mut self, input: &[u8], pos: u32, length: u32) {
+    fn update_hash(&mut self, input: &[u8], pos: u64, length: u32) {
         assert!(length <= MAX_UPDATE_HASH_BATCH);
 
-        if pos as i32 - self.total_shift >= 0xfe08 {
+        if pos as i64 - self.total_shift >= 0xfe08 {
             self.reshift();
         }
 
@@ -254,9 +314,9 @@ impl<H: HashImplementation> HashChain for HashChainDefault<H> {
 /// implementation of the hash chain that uses the libdeflate rotating hash.
 /// This consists of two hash tables, one for length 3 and one for length 4.
 pub struct HashChainLibflate4 {
-    hash_table: Box<HashTable>,
-    hash_table_3: Box<HashTable>,
-    total_shift: i32,
+    hash_table: ReusedTable,
+    hash_table_3: ReusedTable,
+    total_shift: i64,
 }
 
 impl HashChainLibflate4 {
@@ -266,8 +326,8 @@ impl HashChainLibflate4 {
         // offset would be zero and so it would get missed
         HashChainLibflate4 {
             total_shift: -8,
-            hash_table: HashTable::default_boxed(),
-            hash_table_3: HashTable::default_boxed(),
+            hash_table: ReusedTable::new(),
+            hash_table_3: ReusedTable::new(),
         }
     }
 }
@@ -280,7 +340,8 @@ impl HashChain for HashChainLibflate4 {
         &'a self,
         input: &PreflateInput,
     ) -> impl Iterator<Item = u32> + 'a {
-        let ref_pos = InternalPosition::from_absolute(input.pos() + OFFSET, self.total_shift);
+        let ref_pos =
+            InternalPosition::from_absolute(input.pos() + u64::from(OFFSET), self.total_shift);
 
         // if we have a match that needs to be inserted at the head first before
         // we start walking the chain
@@ -340,16 +401,16 @@ impl HashChain for HashChainLibflate4 {
         //checksum.update_slice(&self.hash_table.chain_depth);
     }
 
-    fn update_hash(&mut self, input: &[u8], pos: u32, length: u32) {
+    fn update_hash(&mut self, input: &[u8], pos: u64, length: u32) {
         assert!(length <= MAX_UPDATE_HASH_BATCH);
 
-        if pos as i32 - self.total_shift >= 0xfe08 {
+        if pos as i64 - self.total_shift >= 0xfe08 {
             const DELTA: usize = 0x7e00;
 
             self.hash_table.reshift::<DELTA>();
             self.hash_table_3.reshift::<DELTA>();
 
-            self.total_shift += DELTA as i32;
+            self.total_shift += DELTA as i64;
         }
 
         let pos = InternalPosition::from_absolute(pos, self.total_shift);

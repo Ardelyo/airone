@@ -49,7 +49,7 @@ impl HashTableDepthEstimator for MinizDepthEstimator {
 
                 for i in 0..length {
                     let length3hash = MiniZHash::default().get_hash(&chars[i as usize..]);
-                    self.positions[length3hash as usize] = pos + i;
+                    self.positions[length3hash as usize] = pos as u32 + i;
                 }
             },
         );
@@ -58,7 +58,7 @@ impl HashTableDepthEstimator for MinizDepthEstimator {
     fn match_depth(&mut self, token: DeflateTokenReference, input: &PreflateInput) -> bool {
         let length3hash = MiniZHash::default().get_hash(input.cur_chars(0));
         let dictpos = self.positions[length3hash as usize];
-        let distance3 = input.pos() - dictpos;
+        let distance3 = input.pos() as u32 - dictpos;
 
         if distance3 == token.dist() {
             self.zero_chain_found += 1;
@@ -103,12 +103,14 @@ struct HashTableDepthEstimatorImpl<H: HashImplementation> {
     /// This is used during estimation only to figure out how deep we need to match
     /// into the hash chain, which allows us to estimate which parameters were used
     /// to generate the deflate data.
-    chain_depth: [i32; 65536],
+    ///
+    /// Positions wrap around at 65536. Shorter inputs need fewer entries.
+    chain_depth: Vec<i32>,
 
     /// the hash at this particular position. This is verified to make sure that it
     /// is part of the same hash chain, if not, we know that this was not the correct
     /// hash function to use.
-    chain_depth_hash_verify: [u16; 65536],
+    chain_depth_hash_verify: Vec<u16>,
 
     /// hash function used to calculate the hash
     hash: H,
@@ -139,10 +141,17 @@ impl<H: HashImplementation> HashTableDepthEstimatorImpl<H> {
         self.chain_depth[node as usize]
     }
 
-    pub fn box_new(hash: H) -> Box<Self> {
+    pub fn box_new(hash: H, input_len: usize) -> Box<Self> {
         let mut l = HashTableDepthEstimatorImpl::<H>::default_boxed();
         l.hash = hash;
+        l.reserve(input_len);
         l
+    }
+
+    fn reserve(&mut self, input_len: usize) {
+        let entries = input_len.clamp(1, 1 << 16);
+        self.chain_depth = vec![0; entries];
+        self.chain_depth_hash_verify = vec![0; entries];
     }
 
     fn internal_update_hash(&mut self, chars: &[u8], pos: u32, length: u32) {
@@ -168,7 +177,7 @@ impl<H: HashImplementation> HashTableDepthEstimatorImpl<H> {
     }
 
     fn match_depth_internal(&self, token: DeflateTokenReference, input: &PreflateInput<'_>) -> u32 {
-        let match_pos = (input.pos() - token.dist()) as u16;
+        let match_pos = (input.pos() as u32 - token.dist()) as u16;
 
         let h = self.hash.get_hash(input.cur_chars(0));
         let head = self.head[h as usize];
@@ -196,7 +205,7 @@ impl<H: HashImplementation> HashTableDepthEstimator for HashTableDepthEstimatorI
             input.cur_chars(0),
             input.pos(),
             length,
-            |chars, pos, len| self.internal_update_hash(chars, pos, len),
+            |chars, pos, len| self.internal_update_hash(chars, pos as u32, len),
         );
     }
 
@@ -267,8 +276,8 @@ impl HashTableDepthEstimator for HashTableDepthEstimatorLibdeflate {
             input.pos(),
             length,
             |chars, pos, len| {
-                self.length4.internal_update_hash(chars, pos, len);
-                self.internal_update_hash3(chars, pos, len);
+                self.length4.internal_update_hash(chars, pos as u32, len);
+                self.internal_update_hash3(chars, pos as u32, len);
             },
         );
     }
@@ -278,7 +287,7 @@ impl HashTableDepthEstimator for HashTableDepthEstimatorLibdeflate {
     /// match node.
     fn match_depth(&mut self, token: DeflateTokenReference, input: &PreflateInput) -> bool {
         let length3hash = LIB_DEFLATE3_HASH.get_hash(input.cur_chars(0));
-        let distance3 = input.pos() - self.head3[length3hash as usize];
+        let distance3 = input.pos() as u32 - self.head3[length3hash as usize];
 
         let mdepth = if distance3 == token.dist() {
             1
@@ -311,33 +320,46 @@ impl HashTableDepthEstimator for HashTableDepthEstimatorLibdeflate {
 }
 
 /// Factory function to create a new HashTableDepthEstimator based on the hash algorithm
-pub fn new_depth_estimator(hash_algorithm: HashAlgorithm) -> Box<dyn HashTableDepthEstimator> {
+/// for an input of the given length
+pub fn new_depth_estimator(
+    hash_algorithm: HashAlgorithm,
+    input_len: usize,
+) -> Box<dyn HashTableDepthEstimator> {
     match hash_algorithm {
         HashAlgorithm::None => panic!("No hash algorithm specified"),
         HashAlgorithm::Zlib {
             hash_mask: 0x7fff,
             hash_shift: 5,
-        } => HashTableDepthEstimatorImpl::box_new(ZlibRotatingHashFixed::<5, 0x7fff> {}),
+        } => HashTableDepthEstimatorImpl::box_new(ZlibRotatingHashFixed::<5, 0x7fff> {}, input_len),
         HashAlgorithm::Zlib {
             hash_mask: 2047,
             hash_shift: 4,
-        } => HashTableDepthEstimatorImpl::box_new(ZlibRotatingHashFixed::<4, 2047> {}),
+        } => HashTableDepthEstimatorImpl::box_new(ZlibRotatingHashFixed::<4, 2047> {}, input_len),
         HashAlgorithm::Zlib {
             hash_mask,
             hash_shift,
-        } => HashTableDepthEstimatorImpl::box_new(ZlibRotatingHash {
-            hash_mask,
-            hash_shift,
-        }),
+        } => HashTableDepthEstimatorImpl::box_new(
+            ZlibRotatingHash {
+                hash_mask,
+                hash_shift,
+            },
+            input_len,
+        ),
         HashAlgorithm::MiniZFast => MinizDepthEstimator::default_boxed(),
-        HashAlgorithm::Libdeflate4 => HashTableDepthEstimatorLibdeflate::default_boxed(),
+        HashAlgorithm::Libdeflate4 => {
+            let mut l = HashTableDepthEstimatorLibdeflate::default_boxed();
+            l.length4.reserve(input_len);
+            l
+        }
         HashAlgorithm::Libdeflate4Fast => {
-            HashTableDepthEstimatorImpl::box_new(LibdeflateHash4Fast {})
+            HashTableDepthEstimatorImpl::box_new(LibdeflateHash4Fast {}, input_len)
         }
 
-        HashAlgorithm::ZlibNG => HashTableDepthEstimatorImpl::box_new(ZlibNGHash {}),
-        HashAlgorithm::RandomVector => HashTableDepthEstimatorImpl::box_new(RandomVectorHash {}),
-        HashAlgorithm::Crc32cHash => HashTableDepthEstimatorImpl::box_new(Crc32cHash {}),
+        HashAlgorithm::ZlibNG => HashTableDepthEstimatorImpl::box_new(ZlibNGHash {}, input_len),
+        HashAlgorithm::RandomVector => {
+            HashTableDepthEstimatorImpl::box_new(RandomVectorHash {}, input_len)
+        }
+        HashAlgorithm::Crc32cHash => HashTableDepthEstimatorImpl::box_new(Crc32cHash {}, input_len),
     }
 }
 
@@ -446,7 +468,7 @@ fn verify_max_chain_length() {
             filename, add_policy
         );
 
-        let estimator = new_depth_estimator(hash_algorithm);
+        let estimator = new_depth_estimator(hash_algorithm, plain_text.len());
 
         let mut candidates = vec![estimator];
         run_depth_candidates(add_policy, &parsed, &plain_text, &mut candidates);

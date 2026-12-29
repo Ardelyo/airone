@@ -271,6 +271,11 @@ impl DeflateParser {
                 self.state = DeflateParserState::Done;
             }
 
+            // A file made of empty blocks would take gigabytes of memory
+            if blocks.len() > 4096 + self.plain_text.len() / 16 {
+                return err_exit_code(ExitCode::InvalidDeflate, "Too many small blocks");
+            }
+
             *checkpoint = self.checkpoint(reader);
         }
     }

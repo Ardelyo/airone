@@ -9,9 +9,11 @@ import random
 import shutil
 import stat
 import struct
+import time
 import tracemalloc
 import warnings
 
+import brotli
 import pytest
 from PIL import Image
 
@@ -592,12 +594,55 @@ def test_limited_decompression_gives_the_same_bytes(compressor):
                 compressor.decompress_limited(packed, {}, len(data) - 1)
 
 
+def test_brotli_with_a_limit_refuses_incomplete_and_extra_data():
+    packed = BrotliCompressor().compress(TEXT).compressed_data
+    for damaged, message in [(packed[:-5], "ends too early"), (packed + bytes(100_000), "more data after|failed")]:
+        with pytest.raises(DecompressionError, match=message):
+            BrotliCompressor().decompress_limited(damaged, {}, len(TEXT))
+
+
+def test_brotli_with_a_limit_reads_every_byte_once():
+    """The decoder copies unread input on every call, 40 GB for this file."""
+    data = random.Random(3).randbytes(1_000_000) * 200
+    packed = brotli.compress(data, quality=0, lgwin=10)
+    assert len(packed) > 150_000_000
+    started = time.process_time()
+    assert BrotliCompressor().decompress_limited(packed, {}, len(data)) == data
+    with_limit = time.process_time() - started
+    started = time.process_time()
+    brotli.decompress(packed)
+    assert with_limit < 1 + 4 * (time.process_time() - started)
+
+
 def test_strategies_without_a_reliable_limit_are_refused(tmp_path):
     path = tmp_path / "old.air"
     write_legacy_air(path, GradientCompressor().compress(gradient_png()))
     orchestrator = CompressionOrchestrator(config=AirOneConfig(max_output=10**9))
     with pytest.raises(DecompressionError, match="cannot be restored with a size limit"):
         orchestrator.decompress_file(str(path), str(tmp_path / "out.png"))
+
+
+@pytest.mark.parametrize("changes", [
+    {"stream_offset": 0},
+    {"compressed_size": 0},
+    {"compressed_size": -1},
+    {"compressed_size": "9"},
+    {"stream_offset": "9"},
+])
+def test_stream_windows_must_follow_one_another(tmp_path, changes):
+    """Many windows that share the same bytes would keep the reader busy for hours."""
+    path = tmp_path / "s.air"
+    (tmp_path / "in").write_bytes(TEXT)
+    stream = StreamingCompressor(window_size=len(TEXT) // 2)
+    stream.compress_file(str(tmp_path / "in"), str(path))
+    manifest, data = stream._unpackage(str(path))
+    fields = json.loads(manifest.to_json())
+    fields["windows"][1].update(changes)
+    text = json.dumps(fields).encode()
+    path.write_bytes(StreamingCompressor.MAGIC + len(text).to_bytes(8, "big") + text + data)
+    with pytest.raises(DecompressionError, match="windows are out of order"):
+        stream.decompress_file(str(path), str(tmp_path / "out"))
+    assert not (tmp_path / "out").exists()
 
 
 @pytest.mark.parametrize("size", ["10", None, 1.5])

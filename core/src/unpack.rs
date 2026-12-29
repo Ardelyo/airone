@@ -48,8 +48,7 @@ pub fn unpack(
         if len > size - done {
             return damaged("it contains more data than announced");
         }
-        for output in rebuilder.run(&pool, &group) {
-            let output = output?;
+        for output in rebuilder.rebuild(&pool, &group)? {
             sha256.update(&output);
             out.write_all(&output)?;
         }

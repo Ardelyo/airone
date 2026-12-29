@@ -131,10 +131,8 @@ impl PreflateStreamProcessor {
             cabac_encoder.finish();
 
             if let Some(validator) = &mut self.validator {
-                let (recompressed, _rec_blocks) = validator.recompress(
-                    self.parser.plain_text().text(),
-                    &cabac_encoded,
-                )?;
+                let (recompressed, _rec_blocks) =
+                    validator.recompress(self.parser.plain_text().text(), &cabac_encoded)?;
 
                 #[cfg(test)]
                 for i in 0..contents.blocks.len() {
@@ -163,8 +161,7 @@ impl PreflateStreamProcessor {
                 blocks: contents.blocks,
             })
         } else {
-            let (params, token_predictor, cabac_encoded) =
-                self.predict_first_chunk(&contents)?;
+            let (params, token_predictor, cabac_encoded) = self.predict_first_chunk(&contents)?;
 
             let reconstruction_data = ReconstructionData {
                 parameters: params,
@@ -175,10 +172,8 @@ impl PreflateStreamProcessor {
             self.predictor = Some(token_predictor);
 
             if let Some(validator) = &mut self.validator {
-                let (recompressed, _rec_blocks) = validator.recompress(
-                    self.parser.plain_text().text(),
-                    &reconstruction_data,
-                )?;
+                let (recompressed, _rec_blocks) =
+                    validator.recompress(self.parser.plain_text().text(), &reconstruction_data)?;
 
                 #[cfg(test)]
                 for i in 0..contents.blocks.len() {
@@ -487,8 +482,7 @@ fn decompress_deflate_stream_assert(
 
     let mut cabac_encoded = Vec::new();
 
-    let mut cabac_encoder =
-        PredictionEncoderCabac::new(&mut cabac_encoded);
+    let mut cabac_encoder = PredictionEncoderCabac::new(&mut cabac_encoded);
 
     let (contents, plain_text) = parse_deflate_whole(compressed_data)?;
 
@@ -507,8 +501,7 @@ fn decompress_deflate_stream_assert(
     if verify {
         let r = ReconstructionData::read(&reconstruction_data)?;
 
-        let mut cabac_decoder =
-            PredictionDecoderCabac::new(r.corrections);
+        let mut cabac_decoder = PredictionDecoderCabac::new(r.corrections);
 
         let params = r.parameters;
         let mut input = PreflateInput::new(&plain_text);
@@ -593,8 +586,7 @@ fn recompress_deflate_stream_assert(
 ) -> Result<Vec<u8>> {
     let r = ReconstructionData::read(prediction_corrections)?;
 
-    let mut cabac_decoder =
-        PredictionDecoderCabac::new(r.corrections);
+    let mut cabac_decoder = PredictionDecoderCabac::new(r.corrections);
 
     let mut input = PreflateInput::new(plain_text);
     let (recompressed, _recreated_blocks) =
@@ -638,8 +630,7 @@ fn analyze_compressed_data_fast(
 
     println!("buffer size: {}", buffer.len());
 
-    let mut cabac_decoder =
-        PredictionDecoderCabac::new(&buffer);
+    let mut cabac_decoder = PredictionDecoderCabac::new(&buffer);
 
     let mut input = PreflateInput::new(&plain_text);
 
@@ -691,8 +682,7 @@ fn analyze_compressed_data_verify(
     println!("buffer size: {}", buffer.len());
 
     let debug_decoder = VerifyPredictionDecoder::new(actions);
-    let cabac_decoder =
-        PredictionDecoderCabac::new(&buffer);
+    let cabac_decoder = PredictionDecoderCabac::new(&buffer);
 
     let mut combined_decoder = (debug_decoder, cabac_decoder);
     let mut input = PreflateInput::new(&plain_text);
@@ -1042,7 +1032,7 @@ fn verify_decompress_partial_gzip_deflate_body_roundtrip() {
 #[test]
 fn output_limit_stops_a_recipe_of_empty_blocks() {
     let mut empty_blocks = Vec::new();
-    for _ in 0..100_000 {
+    for _ in 0..4_000 {
         empty_blocks.extend_from_slice(&[0, 0, 0, 0xff, 0xff]);
     }
     empty_blocks.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);
@@ -1050,11 +1040,10 @@ fn output_limit_stops_a_recipe_of_empty_blocks() {
     let (r, plain_text) =
         preflate_whole_deflate_stream(&empty_blocks, &PreflateConfig::default()).unwrap();
     assert_eq!(plain_text.len(), 0);
-    assert!(r.corrections.len() < 1000);
+    assert!(r.corrections.len() < 100);
 
-    let recreate = |limit| {
-        RecreateStreamProcessor::new().recompress_limited(&[], &r.corrections, limit)
-    };
+    let recreate =
+        |limit| RecreateStreamProcessor::new().recompress_limited(&[], &r.corrections, limit);
     assert!(recreate(empty_blocks.len()).unwrap() == empty_blocks);
     assert!(recreate(empty_blocks.len() - 1).is_err());
     assert!(recreate(10).is_err());

@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" />
-  <img src="https://img.shields.io/badge/tests-215%20passing-brightgreen.svg" />
+  <img src="https://img.shields.io/badge/tests-273%20passing-brightgreen.svg" />
   <img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" />
   <img src="https://img.shields.io/badge/license-MIT-green.svg" />
   <img src="https://img.shields.io/badge/lossless-100%25-brightgreen.svg" />
@@ -30,7 +30,7 @@
 | Similar files (delta) | DeltaEncoder | **11.95×** (91.6% savings) | 130ms |
 | 10MB stream (4MB window) | StreamingCompressor | **10.18×** | 7.3s |
 
-> **All results verified lossless. 215 tests passing.**
+> **All results verified lossless. 273 tests passing.**
 
 ### PDF, ZIP, Office, GZIP and JPEG files (AIR2)
 
@@ -40,16 +40,16 @@ Size after compression, as a share of the original (190 public files, 195 MB, al
 
 | Files | AirOne before | `standard` | `small` |
 |---|---:|---:|---:|
-| PDF (69) | 80.8% | 68.7% | 64.9% |
+| PDF (69) | 80.8% | 68.2% | 64.1% |
 | DOCX (25) | 81.6% | 66.7% | 61.6% |
-| PPTX (25) | 86.0% | 65.9% | 62.6% |
+| PPTX (25) | 86.0% | 65.8% | 62.6% |
 | XLSX (25) | 88.2% | 59.0% | 49.4% |
-| ZIP, JAR, WHL (14) | 94.3% | 61.1% | 54.9% |
+| ZIP, JAR, WHL (14) | 94.3% | 59.5% | 53.3% |
 | JPEG (25) | 98.0% | 81.5% | 81.5% |
 | GZIP (6) | 99.5% | 92.5% | 86.1% |
-| **All (190, with one PNG)** | **87.4%** | **66.6%** | **61.8%** |
+| **All (190, with one PNG)** | **87.4%** | **65.9%** | **61.1%** |
 
-On 4 cores, `standard` compressed 4.7 MB/s and `small` 1.3 MB/s; both opened at about 16 MB/s. That is slower than unzip, so AIR2 saves time only when the connection is slow. Six of the 190 files were up to 2% larger than before with `standard`. Results per file: [stage1_measurements.tsv](docs/research/air2/data/stage1_measurements.tsv). The format is described in [air2.md](docs/format/air2.md).
+On 4 cores, `standard` compressed 5.2 MB/s and `small` 1.8 MB/s; both opened at about 20 MB/s. That is slower than unzip, so AIR2 saves time only when the connection is slow. With `standard`, seven of the 190 files were up to 2% larger than before. Results per file: [stage1_measurements.tsv](docs/research/air2/data/stage1_measurements.tsv). The format is described in [air2.md](docs/format/air2.md).
 
 ---
 
@@ -121,6 +121,7 @@ airone compress slides.pptx --mode small
 airone decompress document.pdf.air -o restored.pdf
 
 # A file from a stranger: refuse it if the original is larger than 1 GB
+# (also refuses some JSON files, and images and PDFs from older versions)
 airone decompress unknown.zip.air --max-output 1000000000
 
 # Analyse without compressing
@@ -214,7 +215,7 @@ airone/
 │   ├── orchestrator/           # Pipeline orchestrator
 │   └── strategy/               # Strategy registry & selector
 ├── core/                       # Rust core for the AIR2 format
-├── tests/                      # 215 tests across all modules
+├── tests/                      # 273 tests across all modules
 ├── scripts/                    # Benchmark & utility scripts
 ├── results/                    # Benchmark output (JSON, CSV)
 ├── examples/                   # Usage examples

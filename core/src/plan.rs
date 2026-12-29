@@ -25,6 +25,8 @@ pub const WASTE: usize = 128 << 20;
 const WASTE_PER_BYTE: usize = 8;
 /// Shorter streams cost more than they save.
 const SHORTEST: usize = 32;
+/// Counted as waste for every candidate that is of no use, however short it is.
+const ATTEMPT: usize = 256;
 /// Upper bound for a RAW operation and the numbers of a stream operation.
 const RECIPE_PER_STREAM: usize = 40;
 
@@ -134,6 +136,7 @@ fn plan_group(source: &[u8], pdf: bool, long_streams: bool, waste: &mut usize) -
             break;
         };
         let header = candidate.header;
+        let waste = *budget.waste;
         let decoded = decode(source, &candidate, STREAM, budget.waste);
         match decoded {
             Decoded::Node(node) => {
@@ -159,6 +162,8 @@ fn plan_group(source: &[u8], pdf: bool, long_streams: bool, waste: &mut usize) -
                 nodes.push(node);
             }
             Decoded::TooLong if long_streams => {
+                // Not in vain. The number of long streams that fail is limited, too
+                *budget.waste = waste;
                 let Kind::Deflate { start, zlib, xml } = candidate.kind else {
                     // Closer to the start of the buffer, all of the image is visible
                     return finish(nodes, header);
@@ -288,7 +293,12 @@ fn decode(source: &[u8], candidate: &Candidate, limit: usize, waste: &mut usize)
         Kind::Deflate { start, zlib, xml } => match inflate(&source[*start..], limit, waste) {
             Inflated::Invalid => retry,
             Inflated::TooLong => Decoded::TooLong,
-            Inflated::Done { used, .. } if used < SHORTEST => Decoded::Skip(start + used),
+            Inflated::Done { used, content }
+                if used < SHORTEST || used > most_input(content.len()) =>
+            {
+                *waste = waste.saturating_sub(cost(used, content.len()));
+                Decoded::Skip(start + used)
+            }
             Inflated::Done { used, content } => {
                 let end = start + used;
                 let adler = *zlib && has_adler(&source[end..], &content);
@@ -357,17 +367,35 @@ enum Inflated {
     Invalid,
 }
 
+/// Encoders do not write more than this for `content_len` bytes, unless they start a
+/// new block every few bytes.
+fn most_input(content_len: usize) -> usize {
+    content_len + content_len / 4 + (1 << 10)
+}
+
+/// Waste for a stream of no use. Blocks without content are especially slow to read.
+fn cost(used: usize, content_len: usize) -> usize {
+    ATTEMPT + used + content_len + 8 * used.saturating_sub(content_len)
+}
+
 fn inflate(data: &[u8], limit: usize, waste: &mut usize) -> Inflated {
+    /// Input between two checks
+    const SLICE: usize = 1 << 15;
     let mut decoder = Decompress::new(false);
     let mut content = Vec::new();
     let result = loop {
         content.reserve(content.len().clamp(1 << 12, 1 << 22));
         let used = decoder.total_in() as usize;
         let before = content.len();
-        match decoder.decompress_vec(&data[used..], &mut content, FlushDecompress::None) {
+        if used > most_input(before) + SLICE {
+            break Inflated::Invalid;
+        }
+        let input = &data[used..data.len().min(used + SLICE)];
+        match decoder.decompress_vec(input, &mut content, FlushDecompress::None) {
             Ok(Status::StreamEnd) if content.len() <= limit => {
                 let used = decoder.total_in() as usize;
                 if used <= limit {
+                    content.shrink_to_fit();
                     return Inflated::Done { used, content };
                 }
                 break Inflated::TooLong;
@@ -380,8 +408,7 @@ fn inflate(data: &[u8], limit: usize, waste: &mut usize) -> Inflated {
             Err(_) => break Inflated::Invalid,
         }
     };
-    // A long run of empty blocks costs time without giving any content
-    *waste = waste.saturating_sub(decoder.total_in() as usize + content.len());
+    *waste = waste.saturating_sub(cost(decoder.total_in() as usize, content.len()));
     result
 }
 

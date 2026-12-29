@@ -37,3 +37,4 @@ TEST_*.air
 core/target/
 core/target-wheel/
 !core/tests/golden/*
+!core/tests/data/*

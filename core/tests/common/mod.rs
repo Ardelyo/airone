@@ -40,6 +40,11 @@ pub fn round_trip(data: &[u8]) -> (Vec<u8>, Info) {
     (packed, info)
 }
 
+pub const MIB: usize = 1 << 20;
+
+/// Four DEFLATE blocks with fixed codes and nothing in them.
+pub const EMPTY_BLOCKS: &[u8] = &[2, 8, 0x20, 0x80, 0];
+
 /// A small generator, so that tests always see the same data.
 pub struct Random(pub u64);
 

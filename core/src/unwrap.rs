@@ -134,6 +134,7 @@ pub fn is_worth_it(
 ) -> bool {
     let small = stream_len < 1 << 16
         && correction_len * 12 < stream_len
-        && content_len * 10 > stream_len * 13;
+        && content_len * 10 > stream_len * 13
+        && stored_len * 4 < stream_len * 5 + 1024;
     small || stored_len + correction_len < stream_len + stream_len / 50
 }

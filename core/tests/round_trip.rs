@@ -5,8 +5,6 @@ use std::io::{self, Read};
 use airone_core::{Error, Mode, pack};
 use common::*;
 
-const MIB: usize = 1 << 20;
-
 #[test]
 fn files_without_streams() {
     let mut random = Random(1);
@@ -166,6 +164,44 @@ fn long_streams_that_change() {
     }
 }
 
+/// zstd is worse than DEFLATE at data with few symbols and without repetitions.
+#[test]
+fn long_streams_that_would_get_larger() {
+    let mut random = Random(19);
+    let mut data = random.text(30 * MIB);
+    data.extend((0..60 * MIB).map(|_| b"ACGT"[random.below(4)]));
+    let data = gzip(&data);
+    let (packed, info) = round_trip(&data);
+    assert!(info.lanes[1].0 >= 20 * MIB as u64);
+    assert!(packed.len() < data.len());
+}
+
+/// A pattern longer than one byte gives only long matches, others follow.
+#[test]
+fn long_streams_that_start_with_a_pattern() {
+    let mut data = b"\xff\0".repeat(24 * MIB);
+    data.extend(Random(20).text(20 * MIB));
+    let (_, info) = round_trip(&gzip(&data));
+    let unwrapped: u64 = info.lanes[1..6].iter().map(|lane| lane.0).sum();
+    assert!(unwrapped >= data.len() as u64, "{unwrapped} bytes");
+}
+
+#[test]
+fn small_streams_that_would_get_larger() {
+    let mut random = Random(21);
+    let member = |random: &mut Random| {
+        let letters: Vec<_> = (0..8000).map(|_| b"ab"[random.below(2)]).collect();
+        gzip(&letters)
+    };
+    let one = member(&mut random);
+    let copies = one.repeat(1000);
+    let (packed, _) = round_trip(&copies);
+    assert!(packed.len() < copies.len() / 10);
+    let different: Vec<_> = (0..1000).flat_map(|_| member(&mut random)).collect();
+    let (packed, _) = round_trip(&different);
+    assert!(packed.len() < different.len() + different.len() / 50);
+}
+
 #[test]
 fn long_stream_without_compression() {
     let noise = Random(17).bytes(70 * MIB);
@@ -290,10 +326,20 @@ fn files_made_to_waste_time() {
         &[7; 100],
     ]
     .concat();
+    let small_empty_blocks = [&gzip_header[..], &EMPTY_BLOCKS.repeat(6 * MIB), &[3, 0]].concat();
     for (name, data) in [
         ("names", names),
         ("images", images),
         ("empty blocks", empty_blocks),
+        ("small empty blocks", small_empty_blocks),
+        (
+            "false headers",
+            [&gzip_header[..], &[7]].concat().repeat(MIB),
+        ),
+        (
+            "empty members",
+            [&gzip_header[..], &[3, 0]].concat().repeat(MIB),
+        ),
     ] {
         for data in [gzip(&data), [gzip_header, &data[..]].concat()] {
             let start = std::time::Instant::now();

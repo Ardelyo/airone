@@ -115,4 +115,13 @@ airone/core/air2.py    satu-satunya tempat Python memanggil airone_core
 **Catatan:** peninjau menemukan delapan hal, semuanya diperbaiki. Yang terberat: keluaran
 debug pustaka preflate-rs ikut tertulis ke stdout, `--max-output` tidak membatasi file AIR1
 dan AIRSTREAM1 yang berbohong soal ukurannya, dan file kecil buatan khusus bisa membuat
-proses macet. CI baru belum pernah berjalan di GitHub, jadi Windows dan macOS belum diuji.
+proses macet.
+
+Empat pemeriksa lain lalu mencoba merusak perbaikan itu. Mereka tidak menemukan file yang
+gagal kembali identik, tetapi menemukan celah lain yang juga sudah diperbaiki: berkas tes
+yang tidak ikut ter-commit, file 320 byte yang membuat pembaca memakai 11 GB memori, gambar
+kosong raksasa di dalam file 545 byte, dan aliran panjang yang justru membesar. Yang
+dibiarkan: data dua huruf buatan khusus bisa membuat penulisan 10 MB memakan 90 detik, dan
+pembacaan file buatan khusus bisa memakan lima detik per grup.
+
+CI baru belum pernah berjalan di GitHub, jadi Windows dan macOS belum diuji.

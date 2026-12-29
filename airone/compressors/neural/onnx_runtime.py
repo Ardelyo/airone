@@ -26,14 +26,13 @@ import io
 import logging
 import os
 import time
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import numpy as np
 
 from airone.compressors.base import BaseCompressor, CompressionResult
-from airone.exceptions import CompressionError, DecompressionError
+from airone.exceptions import CompressionError
 
 logger = logging.getLogger(__name__)
 
@@ -85,7 +84,7 @@ class ONNXSession:
 
     def __init__(self, model_path: Path) -> None:
         self._path    = model_path
-        self._session = None
+        self._session: Any = None  # onnxruntime is optional and has no types
 
     def _load(self) -> None:
         try:
@@ -374,6 +373,7 @@ class ONNXNeuralCodec(BaseCompressor):
     # ------------------------------------------------------------------
 
     def _encode(self, tensor: np.ndarray) -> np.ndarray:
+        assert self._encoder is not None  # set by _ensure_models
         outputs = self._encoder.run({"input": tensor})
         return outputs[0]
 
@@ -381,6 +381,7 @@ class ONNXNeuralCodec(BaseCompressor):
         # Ensure batch dimension present
         if latent.ndim == 1:
             latent = latent[np.newaxis, ...]
+        assert self._decoder is not None  # set by _ensure_models
         outputs = self._decoder.run({"latent": latent})
         return outputs[0]
 
@@ -391,6 +392,8 @@ class ONNXNeuralCodec(BaseCompressor):
         """
         try:
             encoder_path = find_model(self.domain, "encoder")
+            if encoder_path is None:
+                return "1.0.0"
             return encoder_path.stem.split("_v")[-1]
         except Exception:
             return "1.0.0"

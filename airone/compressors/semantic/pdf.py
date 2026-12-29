@@ -22,10 +22,9 @@ This compressor is intentionally extensible:
 
 from __future__ import annotations
 
-import io
-import json
+import os
+import tempfile
 import time
-from dataclasses import asdict
 from typing import Optional
 
 import msgpack
@@ -90,11 +89,11 @@ class PDFSemanticCompressor(BaseCompressor):
         start = time.perf_counter()
 
         # We need the file path to use pypdf
-        source_path = (
-            analysis.file_path
-            if analysis and hasattr(analysis, "file_path")
-            else self._write_temp(data)
-        )
+        temp_path: Optional[str] = None
+        if analysis and hasattr(analysis, "file_path"):
+            source_path = analysis.file_path
+        else:
+            source_path = temp_path = self._write_temp(data)
 
         # 1. Decompose
         try:
@@ -103,6 +102,9 @@ class PDFSemanticCompressor(BaseCompressor):
             raise CompressionError(
                 f"PDFSemanticCompressor: decomposition failed: {exc}"
             ) from exc
+        finally:
+            if temp_path is not None:
+                os.unlink(temp_path)
 
         # 2. Build compressed bundle
         bundle = self._build_bundle(doc)
@@ -340,8 +342,6 @@ class PDFSemanticCompressor(BaseCompressor):
         Write raw bytes to a temporary file so pypdf can read it.
         Used when only bytes (not a path) are provided.
         """
-        import tempfile
-
         # Windows-safe temp file creation
         fd, path = tempfile.mkstemp(suffix=".pdf")
         with os.fdopen(fd, 'wb') as tmp:

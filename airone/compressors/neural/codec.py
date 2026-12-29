@@ -26,17 +26,18 @@ from __future__ import annotations
 import time
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import Optional
+from typing import TYPE_CHECKING, Any
 
 from airone.compressors.base import BaseCompressor, CompressionResult
-from airone.exceptions import CompressionError, DecompressionError
 
+if TYPE_CHECKING:
+    import numpy as np
 
 # ---------------------------------------------------------------------------
 # Supported domains
 # ---------------------------------------------------------------------------
 
-SUPPORTED_DOMAINS = {
+SUPPORTED_DOMAINS: dict[str, dict[str, Any]] = {
     "medical": {
         "description": "CT scans, MRI, X-Ray, Ultrasound (DICOM)",
         "typical_ratio": 35.0,
@@ -148,9 +149,10 @@ class NeuralCodecBase(BaseCompressor):
         self._ensure_models_loaded()
         start = time.perf_counter()
 
+        import io
+
         import numpy as np
         from PIL import Image
-        import io
 
         # Load image
         image = Image.open(io.BytesIO(data))
@@ -206,10 +208,11 @@ class NeuralCodecBase(BaseCompressor):
     def decompress(self, compressed_data: bytes, metadata: dict) -> bytes:
         self._ensure_models_loaded()
 
+        import io
+
         import msgpack
         import numpy as np
         from PIL import Image
-        import io
 
         bundle = msgpack.unpackb(compressed_data, raw=False)
         shape  = tuple(bundle["shape"])
@@ -246,7 +249,7 @@ class NeuralCodecBase(BaseCompressor):
         """Encode image_array → latent representation."""
 
     @abstractmethod
-    def _decode(self, latent) -> object:
+    def _decode(self, latent) -> np.ndarray:
         """Decode latent → approximate image_array."""
 
     @abstractmethod
@@ -294,7 +297,7 @@ class MedicalNeuralCodec(NeuralCodecBase):
     def _encode(self, image_array) -> object:
         raise NotImplementedError
 
-    def _decode(self, latent) -> object:
+    def _decode(self, latent) -> np.ndarray:
         raise NotImplementedError
 
     def _serialise_latent(self, latent) -> bytes:
@@ -330,7 +333,7 @@ class UIScreenshotNeuralCodec(NeuralCodecBase):
     def _encode(self, image_array) -> object:
         raise NotImplementedError
 
-    def _decode(self, latent) -> object:
+    def _decode(self, latent) -> np.ndarray:
         raise NotImplementedError
 
     def _serialise_latent(self, latent) -> bytes:

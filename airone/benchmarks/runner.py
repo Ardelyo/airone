@@ -18,11 +18,9 @@ import os
 import time
 import tracemalloc
 from dataclasses import asdict, dataclass, field
-from pathlib import Path
 from typing import Optional
 
 from airone.analysis.engine import AnalysisEngine
-from airone.compressors.base import BaseCompressor, CompressionResult
 from airone.core.verification import verify_lossless
 
 
@@ -250,11 +248,13 @@ class BenchmarkRunner:
 
             # Compression with memory tracking
             tracemalloc.start()
-            t0 = time.perf_counter()
-            result = compressor.compress(raw_data, analysis)
-            comp_ms = (time.perf_counter() - t0) * 1000
-            _, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
+            try:
+                t0 = time.perf_counter()
+                result = compressor.compress(raw_data, analysis)
+                comp_ms = (time.perf_counter() - t0) * 1000
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
 
             # Decompression timing
             t0 = time.perf_counter()

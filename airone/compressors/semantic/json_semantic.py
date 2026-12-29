@@ -29,8 +29,8 @@ Expected ratios
 from __future__ import annotations
 
 import json
-import time
 import struct
+import time
 from typing import Any, Optional
 
 import msgpack
@@ -38,7 +38,6 @@ import zstandard as zstd
 
 from airone.compressors.base import BaseCompressor, CompressionResult
 from airone.exceptions import CompressionError, DecompressionError
-
 
 # ---------------------------------------------------------------------------
 # Varint helpers (unsigned zigzag + MSB continuation)
@@ -215,7 +214,7 @@ def _infer_schema(rows: list[dict]) -> Optional[dict[str, str]]:
                 type_counts["float"] += 1
             else:
                 type_counts["str"] += 1
-        dominant = max(type_counts, key=type_counts.get)
+        dominant = max(type_counts, key=lambda name: type_counts[name])
         schema[key] = dominant
 
     return schema
@@ -296,7 +295,7 @@ class SemanticJSONCompressor(BaseCompressor):
             raise CompressionError("SemanticJSON: could not infer uniform schema.")
 
         # 4. Build columns
-        columns = {k: [] for k in schema}
+        columns: dict[str, list] = {k: [] for k in schema}
         for row in parsed:
             for k in schema:
                 columns[k].append(row.get(k))
@@ -366,7 +365,6 @@ class SemanticJSONCompressor(BaseCompressor):
             bundle = msgpack.unpackb(raw, raw=False)
 
             n      = bundle["n"]
-            schema = bundle["schema"]
             keys   = bundle["keys"]
             cols   = bundle["cols"]
             encs   = bundle["encs"]
@@ -377,7 +375,6 @@ class SemanticJSONCompressor(BaseCompressor):
             for col in keys:
                 enc      = encs[col]
                 col_data = cols[col]
-                col_type = schema.get(col, "str")
 
                 if enc == "int_delta":
                     decoded_columns[col] = _decode_int_column(col_data, n)

@@ -1,7 +1,12 @@
-import zstandard as zstd
-from ..base import BaseCompressor, CompressionResult
-from airone.core.verification import collect
 import time
+
+import zstandard as zstd
+
+from airone.core.verification import collect
+from airone.exceptions import DecompressionError
+
+from ..base import BaseCompressor, CompressionResult
+
 
 class ZstdCompressor(BaseCompressor):
 
@@ -17,7 +22,7 @@ class ZstdCompressor(BaseCompressor):
 
     def estimate_ratio(self, analysis):
         if analysis and hasattr(analysis, 'entropy'):
-            return max(1.0, 8.0 - analysis.entropy)
+            return max(1.0, 8.0 - analysis.entropy.global_entropy)
         return 2.0
 
     def compress(self, data: bytes, analysis=None) -> CompressionResult:
@@ -37,11 +42,22 @@ class ZstdCompressor(BaseCompressor):
     
     def decompress(self, compressed_data: bytes, metadata: dict) -> bytes:
         decompressor = zstd.ZstdDecompressor()
-        return decompressor.decompress(compressed_data)
+        try:
+            return decompressor.decompress(compressed_data)
+        except zstd.ZstdError as exc:
+            raise DecompressionError(f"ZstdCompressor: the data is damaged: {exc}") from exc
 
     def decompress_limited(
         self, compressed_data: bytes, metadata: dict, max_output: int
     ) -> bytes:
         # The size that the data itself announces is not trusted
-        with zstd.ZstdDecompressor().stream_reader(compressed_data) as reader:
-            return collect(reader.read, max_output)
+        try:
+            with zstd.ZstdDecompressor().stream_reader(compressed_data) as reader:
+                restored = collect(reader.read, max_output)
+            announced = zstd.frame_content_size(compressed_data)
+        except zstd.ZstdError as exc:
+            raise DecompressionError(f"ZstdCompressor: the data is damaged: {exc}") from exc
+        # The reader does not complain about data that ends too early
+        if announced not in (-1, len(restored)):
+            raise DecompressionError("ZstdCompressor: the data ends too early")
+        return restored

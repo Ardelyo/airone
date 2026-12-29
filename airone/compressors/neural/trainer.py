@@ -28,12 +28,12 @@ This encourages:
 
 from __future__ import annotations
 
+import importlib.util
 import logging
 import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +128,6 @@ def _build_decoder(config: TrainingConfig):
         Output : (B, 3, H, W) float32 in [0,1]
     """
     try:
-        import torch
         import torch.nn as nn
     except ImportError as exc:
         raise ImportError(
@@ -198,7 +197,7 @@ class DomainImageDataset:
         extensions: tuple = (".png", ".jpg", ".jpeg", ".tiff", ".bmp"),
     ) -> None:
         self.image_size = image_size
-        self.paths = []
+        self.paths: list[Path] = []
 
         root_path = Path(root)
         for ext in extensions:
@@ -215,9 +214,8 @@ class DomainImageDataset:
 
     def __getitem__(self, idx: int):
         try:
-            import torch
-            from PIL import Image
             import torchvision.transforms as T
+            from PIL import Image
         except ImportError as exc:
             raise ImportError(
                 "torchvision required for training."
@@ -423,13 +421,12 @@ class NeuralCodecTrainer:
         config: TrainingConfig,
         device,
     ) -> tuple[str, str]:
-        try:
-            import torch
-            import onnx
-        except ImportError as exc:
+        # torch.onnx.export needs the onnx package, but imports it itself
+        if importlib.util.find_spec("onnx") is None:
             raise ImportError(
                 "onnx required for export. Install with: pip install onnx"
-            ) from exc
+            )
+        import torch
 
         H, W = config.image_size
         dummy_image  = torch.randn(1, 3, H, W).to(device)

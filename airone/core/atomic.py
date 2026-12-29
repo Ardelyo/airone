@@ -37,8 +37,8 @@ def atomic_write(path: Union[str, "os.PathLike[str]"]) -> Iterator[BinaryIO]:
             or resolved is None
             or not os.path.samestat(existing, resolved)
         ):
-            with open(path, "wb") as fh:
-                yield fh
+            with open(path, "wb") as direct:
+                yield direct
             return
         if not os.access(target, os.W_OK):
             raise PermissionError(errno.EACCES, "File is read-only", target)

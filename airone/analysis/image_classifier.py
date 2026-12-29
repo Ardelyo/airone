@@ -208,7 +208,7 @@ class ImageClassifier:
         """
         gray = rgb_image.convert("L")
         width, height = gray.size
-        pixels = gray.load()
+        pixels = gray.tobytes()     # one byte per pixel, row by row
 
         edge_count = 0
         threshold = 20
@@ -216,7 +216,7 @@ class ImageClassifier:
 
         for y in sample_rows:
             for x in range(width - 1):
-                diff = abs(int(pixels[x, y]) - int(pixels[x + 1, y]))
+                diff = abs(pixels[y * width + x] - pixels[y * width + x + 1])
                 if diff > threshold:
                     edge_count += 1
 
@@ -259,7 +259,7 @@ class ImageClassifier:
         """
         gray = rgb_image.convert("L")
         w, h = gray.size
-        pixels = gray.load()
+        pixels = gray.tobytes()     # one byte per pixel, row by row
 
         identical_lines = 0
 
@@ -268,8 +268,8 @@ class ImageClassifier:
             step = max(1, h // total_lines)
             rows = range(0, h - 1, step)
             for y in rows:
-                row_a = [pixels[x, y]     for x in range(0, w, max(1, w // 50))]
-                row_b = [pixels[x, y + 1] for x in range(0, w, max(1, w // 50))]
+                row_a = [pixels[y * w + x]       for x in range(0, w, max(1, w // 50))]
+                row_b = [pixels[(y + 1) * w + x] for x in range(0, w, max(1, w // 50))]
                 diff = sum(abs(a - b) for a, b in zip(row_a, row_b))
                 if diff < len(row_a) * 5:   # very similar successive rows
                     identical_lines += 1
@@ -280,8 +280,8 @@ class ImageClassifier:
             step = max(1, w // total_cols)
             cols = range(0, w - 1, step)
             for x in cols:
-                col_a = [pixels[x, y]     for y in range(0, h, max(1, h // 50))]
-                col_b = [pixels[x + 1, y] for y in range(0, h, max(1, h // 50))]
+                col_a = [pixels[y * w + x]     for y in range(0, h, max(1, h // 50))]
+                col_b = [pixels[y * w + x + 1] for y in range(0, h, max(1, h // 50))]
                 diff = sum(abs(a - b) for a, b in zip(col_a, col_b))
                 if diff < len(col_a) * 5:
                     identical_lines += 1
@@ -299,8 +299,11 @@ class ImageClassifier:
         scores: dict[ContentType, float] = {t: 0.0 for t in ContentType}
 
         # --- GRADIENT ---
-        # Gradients typically have a very high stripe score (horizontal or vertical) and very low edge density
-        if (f.horizontal_stripe_score > 0.95 or f.vertical_stripe_score > 0.95) and f.edge_density < 0.05:
+        # Gradients typically have a very high stripe score (horizontal or vertical)
+        # and very low edge density
+        if (
+            f.horizontal_stripe_score > 0.95 or f.vertical_stripe_score > 0.95
+        ) and f.edge_density < 0.05:
             return ContentType.GRADIENT, 1.0
 
         # --- SCREENSHOT ---
@@ -340,7 +343,7 @@ class ImageClassifier:
         if f.spatial_uniformity > 0.7 and f.color_entropy > 10:
             scores[ContentType.TEXTURE] += 2.0
 
-        best = max(scores, key=scores.get)
+        best = max(scores, key=lambda content_type: scores[content_type])
         best_score = scores[best]
 
         if best_score == 0.0:

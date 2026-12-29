@@ -29,7 +29,7 @@ def collect(read: Callable[[int], bytes], max_output: int) -> bytes:
     Join what *read* returns until it returns nothing. *read* gets the most bytes that
     are still useful. Fails as soon as there are more than *max_output* bytes.
     """
-    parts = []
+    parts: list[bytes] = []
     size = 0
     while size <= max_output:
         # Asks for one byte more than allowed, to notice when there is more

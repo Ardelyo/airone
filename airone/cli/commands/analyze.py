@@ -6,7 +6,7 @@ Provides rich, human-readable analysis output without compressing.
 from __future__ import annotations
 
 import json
-import os
+import sys
 
 import click
 
@@ -40,8 +40,10 @@ def analyze_command(input_file: str, output_format: str, full: bool) -> None:
     """
     engine = AnalysisEngine()
 
+    # On stdout the label would end up in front of the JSON
     with click.progressbar(
         length=1,
+        file=sys.stderr,
         label="Analysing",
         bar_template="%(label)s  %(bar)s  %(info)s",
         width=40,

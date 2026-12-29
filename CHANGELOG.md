@@ -22,6 +22,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - A failed compress or decompress no longer overwrites an existing output file.
 - Restoring a file from an older version no longer replaces an existing file with different content.
 - `always_verify=False` no longer skips the check for strategies that can be inexact.
+- `airone analyze --format json` printed a progress label in front of the JSON when its output was piped. The label now goes to stderr. The text report shows the content type of images again.
+- Damaged Zstandard data and deltas raise `DecompressionError` instead of an error of the library, and Zstandard data that is cut off is no longer accepted by `ZstdCompressor.decompress_limited`.
+- `StreamingCompressor` removes its temporary file when it fails or is interrupted.
+- `PDFSemanticCompressor` crashed when it was given only bytes, and `OfficeSemanticCompressor` left out parts that it could not read.
+- Finding similar files crashed when the same name was added twice.
 - `airone --version` and the installed package report the same version.
 - `pytest` finds the `scripts` folder when run as in CI.
 - `pip install .` works: the build backend was invalid, nine packages were left out, and `psutil` was not declared.

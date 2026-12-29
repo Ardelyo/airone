@@ -22,17 +22,12 @@ at decompression time (stored separately in the collection).
 from __future__ import annotations
 
 import hashlib
-import io
-import os
 import struct
-import time
 from dataclasses import dataclass
 
 import zstandard as zstd
 
-from airone.compressors.base import CompressionResult
 from airone.exceptions import CompressionError, DecompressionError
-
 
 # ---------------------------------------------------------------------------
 # Data structures
@@ -133,14 +128,19 @@ class DeltaEncoder:
                 "Ensure you are using the correct reference."
             )
 
-        if metadata.delta_method == "zstd_dict":
-            target = self._decode_zstd_dict(delta_bytes, reference_data)
-        elif metadata.delta_method == "xor_rle":
-            target = self._decode_xor_rle(delta_bytes, reference_data)
-        else:
+        try:
+            if metadata.delta_method == "zstd_dict":
+                target = self._decode_zstd_dict(delta_bytes, reference_data)
+            elif metadata.delta_method == "xor_rle":
+                target = self._decode_xor_rle(delta_bytes, reference_data)
+            else:
+                raise DecompressionError(
+                    f"Unknown delta method: {metadata.delta_method}"
+                )
+        except (zstd.ZstdError, struct.error) as exc:
             raise DecompressionError(
-                f"Unknown delta method: {metadata.delta_method}"
-            )
+                f"Delta decode: the delta is damaged: {exc}"
+            ) from exc
 
         # Verify reconstruction
         if self._sha256(target) != metadata.target_hash:

@@ -4,9 +4,10 @@ import os
 import stat
 import struct
 
-from .atomic import atomic_write
-from ..exceptions import FormatError
 from ..compressors.base import CompressionResult
+from ..exceptions import FormatError
+from .atomic import atomic_write
+
 
 class AirFileFormat:
     """

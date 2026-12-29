@@ -9,8 +9,10 @@ on:
 jobs:
   test:
     name: Test — Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    # Newer systems have no Python 3.9
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.9", "3.10", "3.11", "3.12"]
 
@@ -46,8 +48,10 @@ jobs:
 
   package:
     name: Install wheel — Python ${{ matrix.python-version }}
-    runs-on: ubuntu-latest
+    # Newer systems have no Python 3.9
+    runs-on: ${{ matrix.python-version == '3.9' && 'ubuntu-24.04' || 'ubuntu-latest' }}
     strategy:
+      fail-fast: false
       matrix:
         python-version: ["3.9", "3.12"]
 

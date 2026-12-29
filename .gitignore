@@ -35,4 +35,5 @@ TEST_*.air
 
 # Rust
 core/target/
+core/target-wheel/
 !core/tests/golden/*

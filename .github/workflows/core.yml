@@ -46,7 +46,9 @@ jobs:
         uses: PyO3/maturin-action@v1
         with:
           working-directory: core
-          args: --release --locked --out dist
+          # A folder of its own: on Linux the wheel is built in an old system, and must not
+          # reuse what the tests built for the newer one
+          args: --release --locked --out dist --target-dir target-wheel
           manylinux: auto
 
       - name: Pack samples

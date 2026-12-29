@@ -26,14 +26,18 @@ from __future__ import annotations
 import time
 from abc import abstractmethod
 from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
 
 from airone.compressors.base import BaseCompressor, CompressionResult
+
+if TYPE_CHECKING:
+    import numpy as np
 
 # ---------------------------------------------------------------------------
 # Supported domains
 # ---------------------------------------------------------------------------
 
-SUPPORTED_DOMAINS = {
+SUPPORTED_DOMAINS: dict[str, dict[str, Any]] = {
     "medical": {
         "description": "CT scans, MRI, X-Ray, Ultrasound (DICOM)",
         "typical_ratio": 35.0,
@@ -245,7 +249,7 @@ class NeuralCodecBase(BaseCompressor):
         """Encode image_array → latent representation."""
 
     @abstractmethod
-    def _decode(self, latent) -> object:
+    def _decode(self, latent) -> np.ndarray:
         """Decode latent → approximate image_array."""
 
     @abstractmethod
@@ -293,7 +297,7 @@ class MedicalNeuralCodec(NeuralCodecBase):
     def _encode(self, image_array) -> object:
         raise NotImplementedError
 
-    def _decode(self, latent) -> object:
+    def _decode(self, latent) -> np.ndarray:
         raise NotImplementedError
 
     def _serialise_latent(self, latent) -> bytes:
@@ -329,7 +333,7 @@ class UIScreenshotNeuralCodec(NeuralCodecBase):
     def _encode(self, image_array) -> object:
         raise NotImplementedError
 
-    def _decode(self, latent) -> object:
+    def _decode(self, latent) -> np.ndarray:
         raise NotImplementedError
 
     def _serialise_latent(self, latent) -> bytes:

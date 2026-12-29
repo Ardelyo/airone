@@ -107,7 +107,8 @@ class EntropyAnalyser:
             return 0.0
         counts = Counter(data)
         n = len(data)
-        return -sum((c / n) * math.log2(c / n) for c in counts.values())
+        # 0.0 - x, because -x gives -0.0 when every byte is the same
+        return 0.0 - sum((c / n) * math.log2(c / n) for c in counts.values())
 
     def _block_entropies(self, data: bytes) -> list[float]:
         entropies = []

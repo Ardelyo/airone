@@ -30,8 +30,8 @@ class LinearGradientParams:
     angle_degrees: float = 0.0
 
     # Start and end colours (RGBA)
-    color_start: tuple[int, int, int, int] = (0, 0, 0, 255)
-    color_stop:  tuple[int, int, int, int] = (255, 255, 255, 255)
+    color_start: tuple[int, ...] = (0, 0, 0, 255)
+    color_stop:  tuple[int, ...] = (255, 255, 255, 255)
 
     # Image dimensions needed for reconstruction
     width: int = 0
@@ -48,8 +48,6 @@ class GradientCompressor(BaseCompressor):
     - Check if colour changes monotonically and linearly
     - Confirm with a full reconstruction test
     """
-
-    name = "procedural_gradient"
 
     # Tolerance for pixel comparison during verification
     # 0 means absolutely exact — we keep this at 2 to allow for float rounding differences
@@ -90,7 +88,8 @@ class GradientCompressor(BaseCompressor):
         params = self._detect_gradient(image)
         if params is None:
             raise CompressionError(
-                "GradientCompressor: could not detect a valid gradient in this image or reconstruction failed."
+                "GradientCompressor: could not detect a valid gradient in this image "
+                "or reconstruction failed."
             )
 
         payload = json.dumps(asdict(params)).encode("utf-8")
@@ -134,8 +133,8 @@ class GradientCompressor(BaseCompressor):
 
         # Try horizontal gradient (left → right)
         if self._is_horizontal_gradient(rgba):
-            left_pixel  = rgba.getpixel((0, h // 2))
-            right_pixel = rgba.getpixel((w - 1, h // 2))
+            left_pixel  = self._pixel(rgba, 0, h // 2)
+            right_pixel = self._pixel(rgba, w - 1, h // 2)
             params = LinearGradientParams(
                 kind="linear",
                 angle_degrees=0.0,
@@ -151,8 +150,8 @@ class GradientCompressor(BaseCompressor):
 
         # Try vertical gradient (top → bottom)
         if self._is_vertical_gradient(rgba):
-            top_pixel    = rgba.getpixel((w // 2, 0))
-            bottom_pixel = rgba.getpixel((w // 2, h - 1))
+            top_pixel    = self._pixel(rgba, w // 2, 0)
+            bottom_pixel = self._pixel(rgba, w // 2, h - 1)
             params = LinearGradientParams(
                 kind="linear",
                 angle_degrees=90.0,
@@ -181,7 +180,7 @@ class GradientCompressor(BaseCompressor):
         for y in sample_rows:
             prev_pixel = None
             for x in range(w):
-                pixel = rgba.getpixel((x, y))
+                pixel = self._pixel(rgba, x, y)
                 if prev_pixel is not None:
                     if not self._channels_monotone(prev_pixel, pixel, tolerance=4):
                         return False
@@ -199,13 +198,19 @@ class GradientCompressor(BaseCompressor):
         for x in sample_cols:
             prev_pixel = None
             for y in range(h):
-                pixel = rgba.getpixel((x, y))
+                pixel = self._pixel(rgba, x, y)
                 if prev_pixel is not None:
                     if not self._channels_monotone(prev_pixel, pixel, tolerance=4):
                         return False
                 prev_pixel = pixel
 
         return True
+
+    @staticmethod
+    def _pixel(rgba: Image.Image, x: int, y: int) -> tuple[int, ...]:
+        pixel = rgba.getpixel((x, y))
+        assert isinstance(pixel, tuple)  # only single-band images give a number
+        return pixel
 
     @staticmethod
     def _channels_monotone(
@@ -224,6 +229,7 @@ class GradientCompressor(BaseCompressor):
     def _reconstruct(self, params: LinearGradientParams) -> Image.Image:
         image = Image.new("RGBA", (params.width, params.height))
         pixels = image.load()
+        assert pixels is not None
 
         cs = params.color_start
         ce = params.color_stop

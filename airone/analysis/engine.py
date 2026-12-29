@@ -67,16 +67,16 @@ class AnalysisReport:
         lines = [
             f"File       : {self.file_name}",
             f"Size       : {self.file_size / 1024:.1f} KB",
-            f"Format     : {self.format.type} ({self.format.category})",
+            f"Format     : {self.format.type} ({self.format.category.value})",
             f"Entropy    : {self.entropy.global_entropy:.2f} bits/byte",
             f"Est. ratio : {self.entropy.compressibility_estimate:.1f}x",
         ]
         if self.image_classification:
             ic = self.image_classification
             lines += [
-                f"Content    : {ic.content_type:.0} ({ic.content_confidence:.0%})",
-                f"Domain     : {ic.domain}",
-                f"Generation : {ic.generation_method}",
+                f"Content    : {ic.content_type.value} ({ic.content_confidence:.0%})",
+                f"Domain     : {ic.domain.value}",
+                f"Generation : {ic.generation_method.value}",
             ]
         lines.append(f"Strategy   : {self.recommended_strategy}")
         return "\n".join(lines)
@@ -156,7 +156,10 @@ class AnalysisEngine:
         # --- Procedural content ---
         if ic:
             from airone.analysis.image_classifier import ContentType, GenerationMethod
-            if ic.generation_method == GenerationMethod.GRADIENT and ic.generation_confidence > 0.80:
+            if (
+                ic.generation_method == GenerationMethod.GRADIENT
+                and ic.generation_confidence > 0.80
+            ):
                 hints.append("procedural_gradient")
                 notes.append("Image appears to be a gradient — parametric compression possible.")
 

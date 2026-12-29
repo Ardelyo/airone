@@ -75,7 +75,8 @@ _MAGIC_SIGNATURES: list[tuple] = [
     (0, b'\xff\xd8\xff',        "JPEG", "image/jpeg",       FileCategory.IMAGE,    None),
     (0, b'GIF87a',              "GIF",  "image/gif",        FileCategory.IMAGE,    "87a"),
     (0, b'GIF89a',              "GIF",  "image/gif",        FileCategory.IMAGE,    "89a"),
-    (0, b'RIFF',                "WEBP", "image/webp",       FileCategory.IMAGE,    None),  # refined below
+    # Every RIFF file; _refine() tells WebP from the others
+    (0, b'RIFF',                "WEBP", "image/webp",       FileCategory.IMAGE,    None),
     (0, b'BM',                  "BMP",  "image/bmp",        FileCategory.IMAGE,    None),
     (0, b'II\x2a\x00',         "TIFF", "image/tiff",       FileCategory.IMAGE,    None),
     (0, b'MM\x00\x2a',         "TIFF", "image/tiff",       FileCategory.IMAGE,    None),
@@ -83,8 +84,10 @@ _MAGIC_SIGNATURES: list[tuple] = [
 
     # Documents
     (0, b'%PDF-',               "PDF",  "application/pdf",  FileCategory.DOCUMENT, None),
-    (0, b'PK\x03\x04',         "ZIP_OFFICE", "application/zip", FileCategory.DOCUMENT, None),  # DOCX/XLSX etc
-    (0, b'\xd0\xcf\x11\xe0',   "OLE",  "application/msword", FileCategory.DOCUMENT, None),  # DOC/XLS/PPT
+    # DOCX/XLSX etc
+    (0, b'PK\x03\x04',         "ZIP_OFFICE", "application/zip", FileCategory.DOCUMENT, None),
+    # DOC/XLS/PPT
+    (0, b'\xd0\xcf\x11\xe0',   "OLE",  "application/msword", FileCategory.DOCUMENT, None),
 
     # Medical
     (128, b'DICM',              "DICOM","application/dicom",FileCategory.MEDICAL,  None),
@@ -188,14 +191,26 @@ class FormatDetector:
                 names = zf.namelist()
 
             if "word/document.xml" in names:
-                return FileFormat("DOCX", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                  FileCategory.DOCUMENT, confidence=0.99)
+                return FileFormat(
+                    "DOCX",
+                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                    FileCategory.DOCUMENT,
+                    confidence=0.99,
+                )
             if "xl/workbook.xml" in names:
-                return FileFormat("XLSX", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                  FileCategory.DOCUMENT, confidence=0.99)
+                return FileFormat(
+                    "XLSX",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    FileCategory.DOCUMENT,
+                    confidence=0.99,
+                )
             if "ppt/presentation.xml" in names:
-                return FileFormat("PPTX", "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                                  FileCategory.DOCUMENT, confidence=0.99)
+                return FileFormat(
+                    "PPTX",
+                    "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    FileCategory.DOCUMENT,
+                    confidence=0.99,
+                )
         except zipfile.BadZipFile:
             pass
 
@@ -217,7 +232,9 @@ class FormatDetector:
             fmt_type, mime, category = ext_map[ext]
             return FileFormat(fmt_type, mime, category, confidence=0.60)
 
-        return FileFormat("UNKNOWN", "application/octet-stream", FileCategory.UNKNOWN, confidence=0.0)
+        return FileFormat(
+            "UNKNOWN", "application/octet-stream", FileCategory.UNKNOWN, confidence=0.0
+        )
 
     def _refine(self, fmt: FileFormat, file_path: str, header: bytes) -> FileFormat:
         """

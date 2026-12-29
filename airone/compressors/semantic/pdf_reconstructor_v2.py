@@ -342,7 +342,14 @@ class PositionalExtractor:
                     # a b c d e f cm
                     try:
                         nums = [float(tokens[i - 6 + j]) for j in range(6)]
-                        current_matrix = nums
+                        # cm adds to the transformation that is already active
+                        a, b, c, d, e, f = nums
+                        ma, mb, mc, md, me, mf = current_matrix
+                        current_matrix = [
+                            a * ma + b * mc, a * mb + b * md,
+                            c * ma + d * mc, c * mb + d * md,
+                            e * ma + f * mc + me, e * mb + f * md + mf,
+                        ]
                     except (ValueError, IndexError):
                         pass
 
@@ -367,17 +374,17 @@ class PositionalExtractor:
         """
         Compute bounding box from CTM matrix.
         The CTM [a,b,c,d,e,f] maps unit square → rendered position.
-        For images: width = a, height = d, x = e, y = f.
+        The box spans all four corners, so flipped and rotated images fit too.
         """
         clean_name = str(name).lstrip("/")
         matrix = placement_map.get(clean_name)
 
         if matrix and len(matrix) == 6:
             a, b, c, d, e, f = matrix
-            x0 = e
-            y0 = f
-            x1 = e + abs(a)
-            y1 = f + abs(d)
+            xs = (e, e + a, e + c, e + a + c)
+            ys = (f, f + b, f + d, f + b + d)
+            x0, x1 = min(xs), max(xs)
+            y0, y1 = min(ys), max(ys)
             return [
                 round(x0, 2), round(y0, 2),
                 round(x1, 2), round(y1, 2),

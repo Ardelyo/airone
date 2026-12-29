@@ -248,11 +248,13 @@ class BenchmarkRunner:
 
             # Compression with memory tracking
             tracemalloc.start()
-            t0 = time.perf_counter()
-            result = compressor.compress(raw_data, analysis)
-            comp_ms = (time.perf_counter() - t0) * 1000
-            _, peak = tracemalloc.get_traced_memory()
-            tracemalloc.stop()
+            try:
+                t0 = time.perf_counter()
+                result = compressor.compress(raw_data, analysis)
+                comp_ms = (time.perf_counter() - t0) * 1000
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
 
             # Decompression timing
             t0 = time.perf_counter()

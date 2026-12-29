@@ -93,7 +93,7 @@ class PDFReconstructor:
         Uses pypdf PdfWriter.
         """
         try:
-            from pypdf import PdfReader, PdfWriter
+            from pypdf import PdfWriter
         except ImportError as exc:
             raise DecompressionError(
                 "pypdf required for PDF reconstruction."
@@ -106,7 +106,6 @@ class PDFReconstructor:
         # Separate components by type
         text_components   = [c for c in components if c["type"] == "text"]
         image_components  = [c for c in components if c["type"] == "image"]
-        font_components   = [c for c in components if c["type"] == "font"]
         layout_components = [
             c for c in components if c["type"] == "layout"
         ]
@@ -129,7 +128,6 @@ class PDFReconstructor:
         images_restored = 0
         for comp in image_components:
             try:
-                pages = comp.get("pages", [])
                 image_data = comp.get("data", b"")
 
                 if not image_data:

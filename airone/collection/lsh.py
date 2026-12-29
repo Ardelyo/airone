@@ -193,7 +193,8 @@ class LSHIndex:
                 continue
             for i, a in enumerate(bucket_members):
                 for b in bucket_members[i + 1:]:
-                    candidate_pairs.add(frozenset({a, b}))
+                    if a != b:  # a name that was added twice is there twice
+                        candidate_pairs.add(frozenset({a, b}))
 
         # Verify candidates with exact MinHash comparison
         results = []

@@ -156,30 +156,32 @@ class StreamingCompressor:
         stream_offset = 0
         window_index  = 0
 
-        with open(input_path, "rb") as src, \
-             open(output_path + ".stream", "wb") as stream_out:
+        stream_path = output_path + ".stream"
+        with open(input_path, "rb") as src:
+            stream_out = open(stream_path, "wb")
+            # From here on the temporary stream file is ours: also removed after a failure
+            try:
+                with stream_out:
+                    for window_data in self._read_windows(src):
+                        record = self._compress_window(
+                            window_data, window_index, stream_offset, stream_out
+                        )
+                        manifest.windows.append(record)
+                        stream_offset += record.compressed_size
+                        window_index  += 1
 
-            for window_data in self._read_windows(src):
-                record = self._compress_window(
-                    window_data, window_index, stream_offset, stream_out
-                )
-                manifest.windows.append(record)
-                stream_offset += record.compressed_size
-                window_index  += 1
+                        if progress_cb:
+                            current_orig = sum(w.original_size for w in manifest.windows)
+                            ratio = (
+                                current_orig / max(stream_offset, 1)
+                            )
+                            progress_cb(window_index, total_windows, ratio)
 
-                if progress_cb:
-                    current_orig = sum(w.original_size for w in manifest.windows)
-                    ratio = (
-                        current_orig / max(stream_offset, 1)
-                    )
-                    progress_cb(window_index, total_windows, ratio)
-
-        # Write manifest + stream into .air container
-        self._package(manifest, output_path)
-
-        # Clean up temporary stream file
-        if os.path.exists(output_path + ".stream"):
-            os.unlink(output_path + ".stream")
+                # Write manifest + stream into .air container
+                self._package(manifest, output_path)
+            finally:
+                if os.path.exists(stream_path):
+                    os.unlink(stream_path)
 
         return manifest
 

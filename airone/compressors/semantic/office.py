@@ -224,8 +224,11 @@ class OfficeSemanticCompressor(BaseCompressor):
                         component_type=c_type,
                     )
                 )
-            except Exception:
-                continue
+            except Exception as exc:
+                # Skipping it would silently lose a part of the document
+                raise CompressionError(
+                    f"OfficeSemanticCompressor: cannot read {info.filename}: {exc}"
+                ) from exc
         return components
 
     @staticmethod

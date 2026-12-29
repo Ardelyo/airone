@@ -2,7 +2,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-1.0.0-blue.svg" />
-  <img src="https://img.shields.io/badge/tests-273%20passing-brightgreen.svg" />
+  <img src="https://img.shields.io/badge/tests-459%20passing-brightgreen.svg" />
   <img src="https://img.shields.io/badge/python-3.9%2B-blue.svg" />
   <img src="https://img.shields.io/badge/license-MIT-green.svg" />
   <img src="https://img.shields.io/badge/lossless-100%25-brightgreen.svg" />
@@ -30,7 +30,7 @@
 | Similar files (delta) | DeltaEncoder | **11.95×** (91.6% savings) | 130ms |
 | 10MB stream (4MB window) | StreamingCompressor | **10.18×** | 7.3s |
 
-> **All results verified lossless. 273 tests passing.**
+> **All results verified lossless. 459 tests passing.**
 
 ### PDF, ZIP, Office, GZIP and JPEG files (AIR2)
 
@@ -215,7 +215,7 @@ airone/
 │   ├── orchestrator/           # Pipeline orchestrator
 │   └── strategy/               # Strategy registry & selector
 ├── core/                       # Rust core for the AIR2 format
-├── tests/                      # 273 tests across all modules
+├── tests/                      # 459 tests across all modules
 ├── scripts/                    # Benchmark & utility scripts
 ├── results/                    # Benchmark output (JSON, CSV)
 ├── examples/                   # Usage examples

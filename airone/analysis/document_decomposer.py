@@ -193,6 +193,11 @@ class PDFDecomposer:
 
         return doc
 
+    @staticmethod
+    def _check_path(path: str) -> None:
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"File not found: {path}")
+
     # ------------------------------------------------------------------
     # Extraction passes
     # ------------------------------------------------------------------
@@ -206,7 +211,7 @@ class PDFDecomposer:
         """
         import json
 
-        meta = {}
+        meta: dict[str, object] = {}
         if reader.metadata:
             for key, value in reader.metadata.items():
                 clean_key = key.lstrip("/")
@@ -527,11 +532,3 @@ class DocumentDecomposer:
             f"DocumentDecomposer: unsupported format '{ext}'. "
             f"Supported: .pdf  (DOCX/XLSX coming in Phase 4)"
         )
-
-    @staticmethod
-    def _check_path(path: str) -> None:
-        if not os.path.isfile(path):
-            raise FileNotFoundError(f"File not found: {path}")
-
-# Assign the method correctly to the instances or class after definition
-PDFDecomposer._check_path = staticmethod(DocumentDecomposer._check_path)

@@ -15,12 +15,12 @@ from typing import Optional
 
 from airone.analysis.engine import AnalysisEngine, AnalysisReport
 from airone.compressors.base import CompressionResult
+from airone.compressors.procedural.gradient import GradientCompressor
+from airone.compressors.semantic.json_semantic import SemanticJSONCompressor
+from airone.compressors.semantic.pdf import PDFSemanticCompressor
 from airone.compressors.traditional.brotli import BrotliCompressor
 from airone.compressors.traditional.lzma import LZMACompressor
-from airone.compressors.procedural.gradient import GradientCompressor
 from airone.compressors.traditional.zstd import ZstdCompressor
-from airone.compressors.semantic.pdf import PDFSemanticCompressor
-from airone.compressors.semantic.json_semantic import SemanticJSONCompressor
 from airone.core import air2
 from airone.core.atomic import atomic_write
 from airone.core.file_format import AirFileFormat

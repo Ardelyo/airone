@@ -16,7 +16,6 @@ from airone.analysis.image_classifier import (
     ImageClassification,
     ImageClassifier,
 )
-from airone.exceptions import FormatError
 
 
 @dataclass
@@ -119,7 +118,7 @@ class AnalysisEngine:
         if fmt.is_image:
             try:
                 image_classification = self._image_classifier.classify(file_path)
-            except Exception as exc:
+            except Exception:
                 # Non-fatal: log and continue without image classification
                 pass
 
@@ -156,7 +155,7 @@ class AnalysisEngine:
 
         # --- Procedural content ---
         if ic:
-            from airone.analysis.image_classifier import GenerationMethod, ContentType
+            from airone.analysis.image_classifier import ContentType, GenerationMethod
             if ic.generation_method == GenerationMethod.GRADIENT and ic.generation_confidence > 0.80:
                 hints.append("procedural_gradient")
                 notes.append("Image appears to be a gradient — parametric compression possible.")

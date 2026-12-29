@@ -22,17 +22,12 @@ at decompression time (stored separately in the collection).
 from __future__ import annotations
 
 import hashlib
-import io
-import os
 import struct
-import time
 from dataclasses import dataclass
 
 import zstandard as zstd
 
-from airone.compressors.base import CompressionResult
 from airone.exceptions import CompressionError, DecompressionError
-
 
 # ---------------------------------------------------------------------------
 # Data structures

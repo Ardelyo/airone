@@ -5,10 +5,11 @@ AirOne CLI - Main Entry Point
 from __future__ import annotations
 
 import click
+
 from airone.__version__ import __version__
+from airone.cli.commands.analyze import analyze_command
 from airone.cli.commands.compress import compress_command
 from airone.cli.commands.decompress import decompress_command
-from airone.cli.commands.analyze import analyze_command
 
 
 @click.group()

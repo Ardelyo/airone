@@ -2,6 +2,7 @@ from typing import Optional
 
 from .orchestrator.orchestrator import AirOneConfig, CompressionOrchestrator
 
+
 class AirOne:
     """
     Main entrypoint for AirOne API.

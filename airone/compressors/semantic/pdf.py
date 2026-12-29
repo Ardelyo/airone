@@ -22,10 +22,7 @@ This compressor is intentionally extensible:
 
 from __future__ import annotations
 
-import io
-import json
 import time
-from dataclasses import asdict
 from typing import Optional
 
 import msgpack

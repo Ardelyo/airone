@@ -23,7 +23,6 @@ import logging
 import os
 import tempfile
 from dataclasses import dataclass
-from typing import Optional
 
 import msgpack
 
@@ -94,7 +93,7 @@ class PDFReconstructor:
         Uses pypdf PdfWriter.
         """
         try:
-            from pypdf import PdfWriter, PdfReader
+            from pypdf import PdfReader, PdfWriter
         except ImportError as exc:
             raise DecompressionError(
                 "pypdf required for PDF reconstruction."

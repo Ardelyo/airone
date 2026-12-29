@@ -26,14 +26,13 @@ import io
 import logging
 import os
 import time
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 import numpy as np
 
 from airone.compressors.base import BaseCompressor, CompressionResult
-from airone.exceptions import CompressionError, DecompressionError
+from airone.exceptions import CompressionError
 
 logger = logging.getLogger(__name__)
 

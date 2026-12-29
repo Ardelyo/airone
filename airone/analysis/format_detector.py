@@ -5,7 +5,6 @@ Uses magic bytes, structural probing, and content inspection.
 """
 
 import os
-import struct
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Optional

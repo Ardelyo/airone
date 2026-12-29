@@ -32,11 +32,9 @@ from __future__ import annotations
 
 import hashlib
 import io
-import json
-import os
 import time
 import zipfile
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Optional
 
 import msgpack
@@ -45,8 +43,7 @@ from airone.compressors.base import BaseCompressor, CompressionResult
 from airone.compressors.procedural.gradient import GradientCompressor
 from airone.compressors.traditional.brotli import BrotliCompressor
 from airone.compressors.traditional.zstd import ZstdCompressor
-from airone.exceptions import CompressionError, DecompressionError
-
+from airone.exceptions import CompressionError
 
 # ---------------------------------------------------------------------------
 # Office format classifier

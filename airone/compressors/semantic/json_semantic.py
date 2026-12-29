@@ -29,8 +29,8 @@ Expected ratios
 from __future__ import annotations
 
 import json
-import time
 import struct
+import time
 from typing import Any, Optional
 
 import msgpack
@@ -38,7 +38,6 @@ import zstandard as zstd
 
 from airone.compressors.base import BaseCompressor, CompressionResult
 from airone.exceptions import CompressionError, DecompressionError
-
 
 # ---------------------------------------------------------------------------
 # Varint helpers (unsigned zigzag + MSB continuation)

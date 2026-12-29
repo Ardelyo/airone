@@ -26,11 +26,8 @@ from __future__ import annotations
 import time
 from abc import abstractmethod
 from dataclasses import dataclass
-from typing import Optional
 
 from airone.compressors.base import BaseCompressor, CompressionResult
-from airone.exceptions import CompressionError, DecompressionError
-
 
 # ---------------------------------------------------------------------------
 # Supported domains
@@ -148,9 +145,10 @@ class NeuralCodecBase(BaseCompressor):
         self._ensure_models_loaded()
         start = time.perf_counter()
 
+        import io
+
         import numpy as np
         from PIL import Image
-        import io
 
         # Load image
         image = Image.open(io.BytesIO(data))
@@ -206,10 +204,11 @@ class NeuralCodecBase(BaseCompressor):
     def decompress(self, compressed_data: bytes, metadata: dict) -> bytes:
         self._ensure_models_loaded()
 
+        import io
+
         import msgpack
         import numpy as np
         from PIL import Image
-        import io
 
         bundle = msgpack.unpackb(compressed_data, raw=False)
         shape  = tuple(bundle["shape"])

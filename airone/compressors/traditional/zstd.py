@@ -1,7 +1,11 @@
-import zstandard as zstd
-from ..base import BaseCompressor, CompressionResult
-from airone.core.verification import collect
 import time
+
+import zstandard as zstd
+
+from airone.core.verification import collect
+
+from ..base import BaseCompressor, CompressionResult
+
 
 class ZstdCompressor(BaseCompressor):
 

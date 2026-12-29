@@ -6,7 +6,6 @@ Provides rich, human-readable analysis output without compressing.
 from __future__ import annotations
 
 import json
-import os
 
 import click
 

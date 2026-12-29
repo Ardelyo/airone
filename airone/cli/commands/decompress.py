@@ -5,6 +5,7 @@ AirOne CLI - decompress command
 from __future__ import annotations
 
 import click
+
 from airone.api import AirOne
 from airone.cli.progress import progress_bar
 from airone.core.notices import call_with_notices

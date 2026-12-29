@@ -30,20 +30,16 @@ Format:
 
 from __future__ import annotations
 
-import io
 import json
-import os
-import time
 import math
+import os
 from dataclasses import asdict, dataclass, field
 from typing import BinaryIO, Callable, Iterator, Optional
 
-from airone.compressors.base import CompressionResult
 from airone.compressors.traditional.zstd import ZstdCompressor
 from airone.core.atomic import atomic_write
-from airone.core.verification import check_size, get_hash, verify_lossless
-from airone.exceptions import CompressionError, DecompressionError
-
+from airone.core.verification import check_size, get_hash
+from airone.exceptions import DecompressionError
 
 # ---------------------------------------------------------------------------
 # Window manifest

@@ -33,7 +33,6 @@ import os
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
 
 logger = logging.getLogger(__name__)
 
@@ -216,8 +215,8 @@ class DomainImageDataset:
     def __getitem__(self, idx: int):
         try:
             import torch
-            from PIL import Image
             import torchvision.transforms as T
+            from PIL import Image
         except ImportError as exc:
             raise ImportError(
                 "torchvision required for training."
@@ -424,8 +423,8 @@ class NeuralCodecTrainer:
         device,
     ) -> tuple[str, str]:
         try:
-            import torch
             import onnx
+            import torch
         except ImportError as exc:
             raise ImportError(
                 "onnx required for export. Install with: pip install onnx"

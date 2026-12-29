@@ -11,8 +11,6 @@ from __future__ import annotations
 
 import io
 import json
-import math
-import struct
 import time
 from dataclasses import asdict, dataclass
 from typing import Optional

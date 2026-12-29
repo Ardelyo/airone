@@ -30,7 +30,6 @@ from typing import Optional
 
 from airone.exceptions import FormatError
 
-
 # ---------------------------------------------------------------------------
 # Data structures
 # ---------------------------------------------------------------------------

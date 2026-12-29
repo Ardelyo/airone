@@ -197,6 +197,23 @@ fn small_streams_that_would_get_larger() {
     assert!(packed.len() < data.len());
 }
 
+/// Programs that write a log often flush after every line, which adds an empty block.
+#[test]
+fn logs_that_are_flushed_after_every_line() {
+    let mut random = Random(23);
+    let mut writer = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    let mut len = 0;
+    for line in 0..20_000 {
+        let line = format!("{line:06} value={:05} ok\n", random.below(100_000));
+        len += line.len();
+        io::Write::write_all(&mut writer, line.as_bytes()).unwrap();
+        io::Write::flush(&mut writer).unwrap();
+    }
+    let (_, info) = round_trip(&writer.finish().unwrap());
+    let unwrapped: u64 = info.lanes[1..6].iter().map(|lane| lane.0).sum();
+    assert!(unwrapped >= len as u64, "{unwrapped} of {len} bytes");
+}
+
 #[test]
 fn long_stream_without_compression() {
     let noise = Random(17).bytes(70 * MIB);

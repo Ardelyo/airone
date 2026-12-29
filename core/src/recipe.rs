@@ -148,6 +148,7 @@ struct Usage {
     built: usize,
     streams: usize,
     operations: usize,
+    jpeg_memory: u64,
 }
 
 impl Usage {
@@ -259,6 +260,10 @@ fn parse_op(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<Op> {
                 || memory_units as u64 * MEMORY_UNIT > limits::JPEG_MEMORY
             {
                 return damaged("invalid JPEG recipe");
+            }
+            usage.jpeg_memory += memory_units as u64 * MEMORY_UNIT;
+            if usage.jpeg_memory > limits::JPEG_MEMORY_SUM {
+                return damaged("the images of a recipe are too large");
             }
             usage.take(JPEG_LANE, lepton_len)?;
             Ok(Op::Jpeg {

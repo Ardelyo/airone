@@ -10,7 +10,7 @@ use crate::{
     PreflateConfig, Result,
     cabac_codec::{PredictionDecoderCabac, PredictionEncoderCabac},
     deflate::{
-        deflate_reader::{DeflateContents, DeflateParser},
+        deflate_reader::{DeflateContents, DeflateParser, max_blocks},
         deflate_token::DeflateTokenBlock,
         deflate_writer::DeflateWriter,
     },
@@ -30,6 +30,9 @@ use crate::estimator::preflate_parameter_estimator::estimate_preflate_parameters
 
 /// A stream is this many times longer than corrections that need no second attempt.
 const GOOD_ENOUGH: usize = 500;
+
+/// Corrections of this length do not tell much about the parameters.
+const SLACK: usize = 1 << 8;
 
 /// the data required to reconstruct the deflate stream exactly the way that it was
 struct ReconstructionData<'a> {
@@ -216,6 +219,24 @@ impl PreflateStreamProcessor {
         contents: &DeflateContents,
     ) -> Result<(TokenPredictorParameters, TokenPredictor, Vec<u8>)> {
         let open_end = !self.is_done();
+        let estimated = self.predict_with_estimate(contents, open_end);
+        // Without short matches, the hash function is only a guess, which can fail for
+        // the rest of the stream. zlib is more likely unless it is clearly worse.
+        if !open_end || matches!(&estimated, Ok(p) if p.0.min_len <= 4) {
+            return estimated;
+        }
+        let zlib = self.predict_with(contents, TokenPredictorParameters::zlib_level_6());
+        match (estimated, zlib) {
+            (Ok(estimated), Ok(zlib)) if zlib.2.len() > estimated.2.len() + SLACK => Ok(estimated),
+            (estimated, zlib) => zlib.or(estimated),
+        }
+    }
+
+    fn predict_with_estimate(
+        &self,
+        contents: &DeflateContents,
+        open_end: bool,
+    ) -> Result<(TokenPredictorParameters, TokenPredictor, Vec<u8>)> {
         let guess = estimate_add_policy(&contents.blocks);
         let predicted = self.predict_with_policy(contents, guess, open_end);
         let good_enough = contents.compressed_size / GOOD_ENOUGH;
@@ -253,6 +274,14 @@ impl PreflateStreamProcessor {
         if open_end {
             params = params.for_open_end();
         }
+        self.predict_with(contents, params)
+    }
+
+    fn predict_with(
+        &self,
+        contents: &DeflateContents,
+        params: TokenPredictorParameters,
+    ) -> Result<(TokenPredictorParameters, TokenPredictor, Vec<u8>)> {
         if params.max_chain > self.max_chain_length {
             return Err(PreflateError::new(
                 ExitCode::NoCompressionCandidates,
@@ -445,7 +474,12 @@ fn recreate_blocks<D: PredictionDecoder>(
     mut on_block: impl FnMut(DeflateTokenBlock),
 ) -> Result<()> {
     token_predictor.allow_steps(input.remaining() as usize);
+    let mut blocks_left = max_blocks(input.remaining() as usize);
     loop {
+        if blocks_left == 0 {
+            return err_exit_code(ExitCode::InvalidDeflate, "Too many small blocks");
+        }
+        blocks_left -= 1;
         let block = token_predictor.recreate_block(decoder, input)?;
 
         deflate_writer.encode_block(&block)?;
@@ -1032,7 +1066,7 @@ fn verify_decompress_partial_gzip_deflate_body_roundtrip() {
 #[test]
 fn output_limit_stops_a_recipe_of_empty_blocks() {
     let mut empty_blocks = Vec::new();
-    for _ in 0..4_000 {
+    for _ in 0..63 {
         empty_blocks.extend_from_slice(&[0, 0, 0, 0xff, 0xff]);
     }
     empty_blocks.extend_from_slice(&[1, 0, 0, 0xff, 0xff]);

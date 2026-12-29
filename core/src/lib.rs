@@ -46,6 +46,11 @@ pub mod limits {
     pub const OPERATIONS: usize = 1 << 18;
     pub const DEPTH: usize = 4;
     pub const JPEG_MEMORY: u64 = 192 * MIB as u64;
+    /// Coefficient memory of all JPEG operations in a group. Bounds the blocks that a
+    /// group makes the reader decode, whatever the images claim to be.
+    pub const JPEG_MEMORY_SUM: u64 = 512 * MIB as u64;
+    /// Blocks times scans per unit of coefficient memory: 32 scans of a progressive image.
+    pub const JPEG_WORK_PER_UNIT: u64 = 8192;
     /// Pixels per byte of a JPEG. An empty progressive image has close to 512.
     pub const JPEG_PIXELS: u64 = 512;
     /// Blocks times scans of a progressive JPEG, per byte.

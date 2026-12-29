@@ -25,6 +25,11 @@ use super::{
     huffman_encoding::{HuffmanOriginalEncoding, HuffmanReader},
 };
 
+/// Part of DEFLATE recipe version 1. Blocks cost time even if they have no content.
+pub fn max_blocks(content_len: usize) -> usize {
+    64 + content_len / 8
+}
+
 struct Checkpoint {
     bit_reader: BitReader,
     plain_text: usize,
@@ -208,9 +213,9 @@ impl DeflateParser {
                     // since there's no need to keep track of statistics etc.
 
                     let mut tokens = Vec::new();
-                    let decoder = HuffmanReader::create_fixed()?;
+                    let decoder = HuffmanReader::fixed();
                     decode_tokens(
-                        &decoder,
+                        decoder,
                         &mut tokens,
                         &mut self.plain_text,
                         &mut self.bit_reader,
@@ -272,7 +277,7 @@ impl DeflateParser {
             }
 
             // A file made of empty blocks would take gigabytes of memory
-            if blocks.len() > 4096 + self.plain_text.len() / 16 {
+            if blocks.len() > max_blocks(self.plain_text.len()) {
                 return err_exit_code(ExitCode::InvalidDeflate, "Too many small blocks");
             }
 

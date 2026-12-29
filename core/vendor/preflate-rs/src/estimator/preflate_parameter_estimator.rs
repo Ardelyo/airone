@@ -148,15 +148,19 @@ impl TokenPredictorParameters {
     /// Makes parameters that were estimated from the beginning of a stream usable for
     /// the rest of it, which can contain matches of a kind that has not occurred yet.
     pub fn for_open_end(self) -> Self {
-        // Without short matches, the hash function is only a guess
-        if self.strategy == PreflateStrategy::Default && self.min_len <= 4 {
+        if self.strategy == PreflateStrategy::Default {
             return Self {
                 very_far_matches_detected: true,
                 window_bits: 15,
                 ..self
             };
         }
-        // Nothing is known about the matches, so assume zlib at level 6
+        // Nothing is known about the matches
+        Self::zlib_level_6()
+    }
+
+    /// The most likely parameters, for the rest of any stream.
+    pub fn zlib_level_6() -> Self {
         let zlib = &SLOW_PREFLATE_PARSER_SETTINGS[2];
         Self {
             matches_to_start_detected: false,

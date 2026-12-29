@@ -76,6 +76,7 @@ struct Budget<'a> {
     built: usize,
     recipe: usize,
     streams: usize,
+    jpeg_memory: u64,
     waste: &'a mut usize,
     /// A nested stream was left out because it did not fit.
     refused: bool,
@@ -83,16 +84,18 @@ struct Budget<'a> {
 
 impl Budget<'_> {
     /// Takes the costs of one more stream, or nothing if they do not fit.
-    fn take(&mut self, content: usize, built: usize, chunks: usize) -> bool {
+    fn take(&mut self, content: usize, built: usize, chunks: usize, memory: u64) -> bool {
         let recipe = RECIPE_PER_STREAM + 4 * chunks;
         let fits = content <= self.content
             && built <= self.built
             && recipe <= self.recipe
+            && memory <= self.jpeg_memory
             && self.streams > 0;
         if fits {
             self.content -= content;
             self.built -= built;
             self.recipe -= recipe;
+            self.jpeg_memory -= memory;
             self.streams -= 1;
         }
         fits
@@ -114,6 +117,7 @@ fn plan_group(source: &[u8], pdf: bool, long_streams: bool, waste: &mut usize) -
         built: BUILT,
         recipe: RECIPE,
         streams: limits::STREAMS,
+        jpeg_memory: limits::JPEG_MEMORY_SUM,
         waste,
         refused: false,
     };
@@ -142,8 +146,12 @@ fn plan_group(source: &[u8], pdf: bool, long_streams: bool, waste: &mut usize) -
             Decoded::Node(node) => {
                 let gap = node.range.start - done;
                 let len = node.range.len();
-                let NodeCost { content, chunks } = node.cost();
-                if !budget.take(gap + content.max(len), gap + len, chunks) {
+                let NodeCost {
+                    content,
+                    chunks,
+                    memory,
+                } = node.cost();
+                if !budget.take(gap + content.max(len), gap + len, chunks, memory) {
                     // Too much for the rest of this group, but not for an empty one
                     if header > 0 {
                         return finish(nodes, header);
@@ -152,8 +160,10 @@ fn plan_group(source: &[u8], pdf: bool, long_streams: bool, waste: &mut usize) -
                     continue;
                 }
                 let before = budget.content;
+                let memory = budget.jpeg_memory;
                 let node = with_children(node, 2, &mut budget);
-                if budget.refused && before < CONTENT / 4 * 3 && !nodes.is_empty() {
+                let used = before < CONTENT / 4 * 3 || memory < limits::JPEG_MEMORY_SUM / 4 * 3;
+                if budget.refused && used && !nodes.is_empty() {
                     // An empty group has more room for what is inside
                     return finish(nodes, header);
                 }
@@ -217,10 +227,14 @@ fn nested(source: &[u8], depth: usize, budget: &mut Budget) -> Vec<Node> {
                 let end = node.range.end;
                 // The source of the first child makes the parent a nested stream
                 let parent = if nodes.is_empty() { source.len() } else { 0 };
-                let NodeCost { content, chunks } = node.cost();
+                let NodeCost {
+                    content,
+                    chunks,
+                    memory,
+                } = node.cost();
                 // Its source is part of the content already, and is replaced
                 let more = content.saturating_sub(node.range.len());
-                if budget.take(more, content + parent, chunks) {
+                if budget.take(more, content + parent, chunks, memory) {
                     nodes.push(with_children(node, depth + 1, budget));
                 } else {
                     *budget.waste = budget.waste.saturating_sub(content);
@@ -241,6 +255,7 @@ fn nested(source: &[u8], depth: usize, budget: &mut Budget) -> Vec<Node> {
 struct NodeCost {
     content: usize,
     chunks: usize,
+    memory: u64,
 }
 
 impl Node {
@@ -249,10 +264,12 @@ impl Node {
             NodeKind::Deflate { content, png, .. } => NodeCost {
                 content: content.len(),
                 chunks: png.as_ref().map_or(0, |p| p.chunks.len()),
+                memory: 0,
             },
-            NodeKind::Jpeg { .. } => NodeCost {
+            NodeKind::Jpeg { memory_units } => NodeCost {
                 content: self.range.len(),
                 chunks: 0,
+                memory: *memory_units as u64 * crate::recipe::MEMORY_UNIT,
             },
         }
     }

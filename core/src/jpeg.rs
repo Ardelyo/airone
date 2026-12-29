@@ -15,7 +15,11 @@ static SINGLE_THREAD: SingleThreadPool = SingleThreadPool {};
 pub fn encode(jpeg: &[u8], memory_units: usize) -> Option<Vec<u8>> {
     let features = EnabledFeatures {
         max_jpeg_coefficient_bytes: memory_units as u64 * MEMORY_UNIT,
-        ..limited(EnabledFeatures::compat_lepton_vector_write(), jpeg.len())
+        ..limited(
+            EnabledFeatures::compat_lepton_vector_write(),
+            jpeg.len(),
+            memory_units,
+        )
     };
     let _memory = MEMORY.reserve(memory_units);
     catch_panic(|| {
@@ -35,7 +39,11 @@ pub fn encode(jpeg: &[u8], memory_units: usize) -> Option<Vec<u8>> {
 pub fn decode(lepton: &[u8], output_len: usize, memory_units: usize) -> Option<Vec<u8>> {
     let features = EnabledFeatures {
         max_jpeg_coefficient_bytes: memory_units as u64 * MEMORY_UNIT,
-        ..limited(EnabledFeatures::compat_lepton_vector_read(), output_len)
+        ..limited(
+            EnabledFeatures::compat_lepton_vector_read(),
+            output_len,
+            memory_units,
+        )
     };
     let _memory = MEMORY.reserve(memory_units);
     catch_panic(|| {
@@ -57,12 +65,15 @@ pub fn decode(lepton: &[u8], output_len: usize, memory_units: usize) -> Option<V
 /// Allows work and memory in proportion to the length of the JPEG. Otherwise a few
 /// bytes could describe a huge empty image, which takes seconds. These limits are part
 /// of the format.
-fn limited(features: EnabledFeatures, len: usize) -> EnabledFeatures {
+fn limited(features: EnabledFeatures, len: usize, units: usize) -> EnabledFeatures {
     let len = len.min(limits::BUILT) as u64;
     EnabledFeatures {
         max_jpeg_file_size: len as u32,
         max_jpeg_pixels: features.max_jpeg_pixels.min(limits::JPEG_PIXELS * len),
-        max_jpeg_work_units: features.max_jpeg_work_units.min(limits::JPEG_WORK * len),
+        max_jpeg_work_units: features
+            .max_jpeg_work_units
+            .min(limits::JPEG_WORK * len)
+            .min(limits::JPEG_WORK_PER_UNIT * units as u64),
         ..features
     }
 }
@@ -89,12 +100,14 @@ impl Write for Limited {
 /// Coefficients take far more memory than the file, so images that are processed at
 /// the same time share one allowance. A single image always fits.
 static MEMORY: Allowance = Allowance {
-    free: Mutex::new((limits::JPEG_MEMORY / MEMORY_UNIT) as usize),
+    free: Mutex::new((0, 0)),
     changed: Condvar::new(),
 };
 
 struct Allowance {
-    free: Mutex<usize>,
+    /// The process, and how much is free in it. After `fork`, the threads that would
+    /// give back their part do not exist in the child, so it starts afresh.
+    free: Mutex<(u32, usize)>,
     changed: Condvar,
 }
 
@@ -103,17 +116,23 @@ struct Reservation(usize);
 impl Allowance {
     fn reserve(&'static self, units: usize) -> Reservation {
         let mut free = self.free.lock().unwrap();
-        while *free < units {
+        if free.0 != std::process::id() {
+            *free = (
+                std::process::id(),
+                (limits::JPEG_MEMORY / MEMORY_UNIT) as usize,
+            );
+        }
+        while free.1 < units {
             free = self.changed.wait(free).unwrap();
         }
-        *free -= units;
+        free.1 -= units;
         Reservation(units)
     }
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        *MEMORY.free.lock().unwrap() += self.0;
+        MEMORY.free.lock().unwrap().1 += self.0;
         MEMORY.changed.notify_all();
     }
 }

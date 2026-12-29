@@ -139,6 +139,7 @@ them before rebuilding anything.
 | DEFLATE, PNG and JPEG operations | 65,536 |
 | Nesting depth of operations | 4 |
 | Coefficient memory of one JPEG | 192 MiB |
+| Coefficient memory of all JPEG operations together | 512 MiB |
 
 A DEFLATE recipe can also ask for a lot of work, because the match finder follows
 chains of earlier positions with the same hash. Every position that it visits is one
@@ -148,6 +149,9 @@ step. These limits hold for every whole stream and for every part of a long one:
 |---|---:|
 | One search | 4,096 steps |
 | Whole stream or part | 4,096 steps, plus 64 per byte of its content |
+| Whole stream or part | 64 blocks, plus 1 per 8 bytes of its content |
+
+The last limit is there because empty blocks take time without taking steps.
 
 A JPEG operation is limited by the length of its JPEG, because a Lepton file of a few
 hundred bytes can describe a huge empty image:
@@ -156,6 +160,9 @@ hundred bytes can describe a huge empty image:
 |---|---:|
 | Pixels (width times height) | 512 |
 | Blocks times scans, for a progressive image | 96 |
+
+Blocks times scans of a progressive image are also limited to 8,192 per unit of the
+coefficient memory in its recipe.
 
 The JPEG header and the data after the image may each be as long as the JPEG. The
 limits of the `lepton_jpeg` library still hold: 16,386 × 16,386 pixels, 4,096 scans, and
@@ -168,8 +175,8 @@ The output of all groups adds up to the original size in the header.
 There is no limit on the original size. A program that opens files from strangers
 should set one, because a small file can describe a very large original. It should
 also set a time limit: the limits above bound the memory and the work per group, but a
-file made for that purpose can still need about five seconds for each group. The
-hashes detect damage; they do not prove who made the file.
+file made for that purpose can still need about ten seconds of processor time for each
+group. The hashes detect damage; they do not prove who made the file.
 
 ## DEFLATE recipe, version 1
 

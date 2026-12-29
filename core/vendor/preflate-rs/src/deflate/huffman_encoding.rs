@@ -599,6 +599,12 @@ impl HuffmanReader {
         })
     }
 
+    pub fn fixed() -> &'static Self {
+        static FIXED: std::sync::LazyLock<HuffmanReader> =
+            std::sync::LazyLock::new(|| HuffmanReader::create_fixed().unwrap());
+        &FIXED
+    }
+
     /// creates a reader from the encoding of the huffman table
     pub fn create_from_original_encoding(
         huffman_original_encoding: &HuffmanOriginalEncoding,
@@ -659,7 +665,13 @@ impl HuffmanWriter {
         })
     }
 
-    pub fn start_fixed_huffman_table() -> Self {
+    pub fn fixed() -> &'static Self {
+        static FIXED: std::sync::LazyLock<HuffmanWriter> =
+            std::sync::LazyLock::new(HuffmanWriter::start_fixed_huffman_table);
+        &FIXED
+    }
+
+    fn start_fixed_huffman_table() -> Self {
         let (lit_lengths, dist_lengths) = HuffmanOriginalEncoding::get_fixed_distance_lengths();
 
         let lit_codes = calc_huffman_codes(&lit_lengths).unwrap();

@@ -241,6 +241,9 @@ fn every_rule_of_a_recipe_is_enforced() {
     }
     let nested = |len| Op::Deflate(whole(len, 0, 1, Content::Nested(vec![raw(0, 1)])));
     let zeros = |len| vec![(0, vec![0; len])];
+    let empty: Vec<_> = (0..=limits::STREAMS)
+        .map(|_| Op::Deflate(whole(0, 0, 1, Content::Lane(0))))
+        .collect();
 
     let cases = [
         ("an empty copy", one(raw(0, 0))),
@@ -295,6 +298,10 @@ fn every_rule_of_a_recipe_is_enforced() {
         ("invalid JPEG recipe", one(jpeg(0, 1))),
         ("invalid JPEG recipe", one(jpeg(1, 0))),
         ("invalid JPEG recipe", one(jpeg(1, 192 * 16 + 1))),
+        (
+            "images of a recipe are too large",
+            Parts::new(3, &[], &vec![jpeg(1, 192 * 16); 3]),
+        ),
         ("invalid number of PNG chunks", one(png(vec![], leaf()))),
         ("invalid PNG recipe", one(png(vec![7], leaf()))),
         (
@@ -305,10 +312,7 @@ fn every_rule_of_a_recipe_is_enforced() {
             "PNG chunks are too long",
             one(png(vec![64 * MIB, 1], part(Part::Whole, true))),
         ),
-        (
-            "too many streams",
-            Parts::new(1, &zeros(1), &vec![jpeg(1, 1); limits::STREAMS + 1]),
-        ),
+        ("too many streams", Parts::new(1, &zeros(1), &empty)),
         (
             "a group is too large",
             Parts::new(1, &zeros(32 * MIB + 1), &[raw(0, 32 * MIB + 1)]),
@@ -367,10 +371,40 @@ fn a_recipe_cannot_ask_for_endless_searching() {
 /// Decoding all of them takes 45 seconds.
 #[test]
 fn images_cannot_be_much_larger_than_their_jpeg() {
-    let start = std::time::Instant::now();
-    let error = try_unpack(include_bytes!("data/empty_images.air")).unwrap_err();
-    assert!(error.to_string().contains("a JPEG image cannot be rebuilt"));
-    assert!(start.elapsed().as_secs() < 10);
+    let file = include_bytes!("data/empty_images.air");
+    let error = try_unpack(file).unwrap_err().to_string();
+    assert!(error.contains("images of a recipe are too large"));
+
+    // One of them is still too large for two bytes
+    let mut parts = Parts::read(file, b"");
+    for (_, data) in &mut parts.groups[0] {
+        data.truncate(data.len() / 100);
+    }
+    parts.size /= 100;
+    assert!(parts.error().contains("a JPEG image cannot be rebuilt"));
+}
+
+/// 407 bytes with 200 images, none of which is too large for its JPEG. A full group of
+/// them takes 15 minutes of processor time.
+#[test]
+fn the_images_of_a_group_are_limited_together() {
+    let error = try_unpack(include_bytes!("data/many_images.air")).unwrap_err();
+    let error = error.to_string();
+    assert!(error.contains("images of a recipe are too large"));
+}
+
+/// Blocks without content take time, but no search steps.
+#[test]
+fn a_recipe_cannot_ask_for_endless_blocks() {
+    for file in [
+        // One stream with 2.4 million blocks
+        &include_bytes!("data/empty_blocks.air")[..],
+        // 13,000 streams with 4,081 blocks each
+        include_bytes!("data/many_empty_blocks.air"),
+    ] {
+        let error = try_unpack(file).unwrap_err();
+        assert!(error.to_string().contains("cannot be rebuilt"));
+    }
 }
 
 #[test]

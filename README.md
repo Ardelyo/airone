@@ -30,7 +30,7 @@
 | Similar files (delta) | DeltaEncoder | **11.95×** (91.6% savings) | 130ms |
 | 10MB stream (4MB window) | StreamingCompressor | **10.18×** | 7.3s |
 
-> **All results verified lossless. 459 tests passing.**
+> **All results verified lossless. 487 tests passing.**
 
 ### PDF, ZIP, Office, GZIP and JPEG files (AIR2)
 
@@ -49,7 +49,35 @@ Size after compression, as a share of the original (190 public files, 195 MB, al
 | GZIP (6) | 99.5% | 92.5% | 86.1% |
 | **All (190, with one PNG)** | **87.4%** | **65.9%** | **61.1%** |
 
-On 4 cores, `standard` compressed 5.2 MB/s and `small` 1.8 MB/s; both opened at about 20 MB/s. That is slower than unzip, so AIR2 saves time only when the connection is slow. With `standard`, seven of the 190 files were up to 2% larger than before. Results per file: [stage1_measurements.tsv](docs/research/air2/data/stage1_measurements.tsv). The format is described in [air2.md](docs/format/air2.md).
+On 4 cores, `standard` compressed 5.2 MB/s and `small` 1.8 MB/s; both opened at about 20 MB/s. That is slower than unzip, so AIR2 saves time only when the connection is slow. No file became larger than before AIR2: if a general compressor does better, AirOne uses that. Results per file: [stage1_measurements.tsv](docs/research/air2/data/stage1_measurements.tsv). The format is described in [air2.md](docs/format/air2.md).
+
+### Sending a new version of a file
+
+If the receiver still has the older version, send only the changes:
+
+```bash
+airone compress report-v2.docx --base report-v1.docx -o report-v2.docx.air
+airone decompress report-v2.docx.air --base report-v1.docx -o report-v2.docx
+```
+
+`--base` can also be a folder that contains the older version. It has to be exactly the same file, byte for byte.
+
+Median size of what has to be sent, as a share of the new file (72 pairs of public files that were not used during development):
+
+| New version of | Whole file | Changes only |
+|---|---:|---:|
+| Word, OpenDocument (13) | 73% | 15% |
+| Excel (12) | 72% | 13% |
+| PowerPoint (8) | 81% | 0.8% |
+| PDF (10) | 75% | 17% |
+| ZIP (4) | 89% | 0.2% |
+| Python packages (12) | 84% | 2.6% |
+| npm packages (12) | 93% | 5.1% |
+
+- **When it does not help:** versions with little in common, archives that were packed with an unusual compressor (many Rust crates), encrypted files, video. If the changes are not clearly smaller, AirOne stores the whole file and tells you so.
+- Works for files up to 512 MB and needs the Rust core. Making the changes for a 96 MB archive took 71 seconds and 1.3 GB of memory; most documents take a second or two.
+- **Privacy:** `.air` files are not encrypted, and contain the SHA-256 of the original and of the older version. Whoever has a candidate can check whether it is the same file. Encrypt the `.air` file if the content is secret.
+- It pays off for large files, slow or metered connections, and many receivers. Details: [stage2.md](docs/research/air2/stage2.md) (Indonesian).
 
 ---
 
@@ -117,6 +145,10 @@ airone compress document.pdf -o document.pdf.air
 # Smaller, but takes several times longer to compress (PDF, ZIP, Office, GZIP, JPEG)
 airone compress slides.pptx --mode small
 
+# Only the changes since an older version, which the receiver has too
+airone compress report-v2.docx --base report-v1.docx
+airone decompress report-v2.docx.air --base report-v1.docx -o report-v2.docx
+
 # Decompress
 airone decompress document.pdf.air -o restored.pdf
 
@@ -141,6 +173,10 @@ print(f"Compressed {result.ratio:.1f}x in {result.execution_time*1000:.0f}ms")
 
 # Decompress
 orch.decompress_file("invoice.pdf.air", "invoice_restored.pdf")
+
+# Only the changes since an older version
+orch.compress_file("report-v2.docx", "report-v2.docx.air", base="report-v1.docx")
+orch.decompress_file("report-v2.docx.air", "report-v2.docx", base="report-v1.docx")
 ```
 
 ### Collection Optimization (LSH)

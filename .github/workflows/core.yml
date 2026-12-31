@@ -109,7 +109,7 @@ jobs:
           AIRONE_REQUIRE_CORE: "1"
         run: |
           pip install -e ".[dev]"
-          pytest tests/test_air2.py --tb=short -q
+          pytest tests/test_air2.py tests/test_air2_base.py tests/test_air2_patch.py --tb=short -q
 
   attach:
     name: Attach wheels to the release

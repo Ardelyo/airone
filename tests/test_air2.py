@@ -4,6 +4,7 @@ import gzip
 import hashlib
 import io
 import os
+import random
 import signal
 import threading
 import warnings
@@ -16,6 +17,7 @@ import pytest
 from click.testing import CliRunner
 from PIL import Image
 
+import airone.orchestrator.orchestrator as orchestrator_module
 from airone.api import AirOne
 from airone.cli.main import cli
 from airone.core import air2
@@ -89,7 +91,9 @@ def without_core(monkeypatch):
 @needs_core
 @pytest.mark.parametrize("mode", air2.MODES)
 @pytest.mark.parametrize("name", FILES)
-def test_round_trip(tmp_path, name, mode):
+def test_round_trip(tmp_path, name, mode, monkeypatch):
+    # AIR2 also for samples that general compressors make smaller
+    monkeypatch.setattr(orchestrator_module, "_WHOLE_MAX", 0)
     source, packed, restored = tmp_path / name, tmp_path / "packed.air", tmp_path / "restored"
     source.write_bytes(FILES[name]())
     app = AirOne(AirOneConfig(mode=mode))
@@ -214,6 +218,46 @@ def test_own_registry_is_respected(tmp_path, docx):
     orchestrator = CompressionOrchestrator(registry=_build_default_registry())
     orchestrator.compress_file(str(docx), str(tmp_path / "out.air"))
     assert (tmp_path / "out.air").read_bytes()[:4] == b"AIR1"
+
+
+def similar_members():
+    """Members that are not compressed, and similar to each other."""
+    rng = random.Random(1)
+    rows = [b"%d;%d\n" % (rng.randrange(10**6), i) for i in range(4000)]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("noise.bin", rng.randbytes(3000))
+        for number in range(6):
+            zf.writestr(f"{number}.csv", b"".join(rows))
+    return buf.getvalue()
+
+
+@needs_core
+def test_never_larger_than_the_general_compressors(tmp_path, docx, monkeypatch):
+    path, packed = tmp_path / "data.xlsx", tmp_path / "data.air"
+    path.write_bytes(similar_members())
+    whole, air2_only = tmp_path / "whole.air", tmp_path / "air2.air"
+    general = CompressionOrchestrator(registry=_build_default_registry())
+    general.compress_file(str(path), str(whole))
+    air2.compress_file(str(path), str(air2_only))
+
+    result = AirOne().compress_file(str(path), str(packed))
+    sizes = [file.stat().st_size for file in (packed, whole, air2_only)]
+    assert sizes[0] <= min(sizes[1:])
+    assert sizes[1] < sizes[2] and result.strategy_name.startswith("traditional_")
+    AirOne().decompress_file(str(packed), str(tmp_path / "back"))
+    assert (tmp_path / "back").read_bytes() == path.read_bytes()
+
+    # Large files, and those that zstd hardly makes smaller, are not tried twice
+    def refuse(*args, **kwargs):
+        raise AssertionError("tried twice")
+
+    monkeypatch.setattr(CompressionOrchestrator, "_compress_air1", refuse)
+    AirOne().compress_file(str(docx), str(packed))
+    assert packed.read_bytes()[:4] == air2.MAGIC
+    monkeypatch.setattr(orchestrator_module, "_WHOLE_MAX", path.stat().st_size - 1)
+    AirOne().compress_file(str(path), str(packed))
+    assert packed.read_bytes()[:4] == air2.MAGIC
 
 
 def test_without_core_compress_works_and_says_so(tmp_path, docx, without_core):

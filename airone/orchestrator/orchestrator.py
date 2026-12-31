@@ -14,6 +14,8 @@ import warnings
 from dataclasses import dataclass
 from typing import Optional
 
+import zstandard
+
 from airone.analysis.engine import AnalysisEngine, AnalysisReport
 from airone.compressors.base import CompressionResult
 from airone.compressors.procedural.gradient import GradientCompressor
@@ -90,6 +92,15 @@ def _strategy_of(metadata: dict) -> str:
 # original, or than this part of the whole file as AirOne stores it otherwise.
 _SMALL_PATCH = 0.2
 _WORTHWHILE_PATCH = 0.8
+
+# If AIR2 finds little to take apart, general compressors can do better. A quick run of
+# zstd tells: it gets close to the size of the AIR2 file. "Close" is more generous if
+# much can be gained. The others are slow, so other files, and large ones, are not tried
+# twice.
+_WHOLE_MAX = 64 * 1024 * 1024
+_WHOLE_CLOSE = 1.02
+_WHOLE_RATIO = 0.7
+_WHOLE_CLOSE_IF_SMALL = 1.1
 
 # Redrawing a gradient runs a PNG encoder, and its bytes depend on the zlib
 # build of the machine. A file that is exact here could be unreadable elsewhere,
@@ -198,13 +209,47 @@ class CompressionOrchestrator:
             return self._compress_changes(base, input_path, output_path, progress)
         if self._use_air2 and air2.supports(input_path):
             if air2.is_available():
-                return air2.compress_file(input_path, output_path, self._config.mode, progress)
+                result = air2.compress_file(
+                    input_path, output_path, self._config.mode, progress
+                )
+                return self._smaller_as_a_whole(input_path, output_path) or result
             warnings.warn(
                 f"{input_path} could become smaller. {air2.CORE_MISSING}",
                 CoreMissingWarning,
                 stacklevel=3,
             )
+        return self._compress_air1(input_path, output_path)
 
+    def _smaller_as_a_whole(
+        self, input_path: str, output_path: str
+    ) -> Optional[CompressionResult]:
+        """Replace the AIR2 file at *output_path* if a general compressor does better."""
+        air2_size = os.path.getsize(output_path)
+        size = os.path.getsize(input_path)
+        if size > _WHOLE_MAX:
+            return None
+        with open(input_path, "rb") as fh:
+            quick = len(zstandard.ZstdCompressor(level=3).compress(fh.read()))
+        close = _WHOLE_CLOSE_IF_SMALL if quick < _WHOLE_RATIO * size else _WHOLE_CLOSE
+        if quick > close * air2_size:
+            return None
+        with tempfile.TemporaryDirectory(prefix="airone-") as folder:
+            whole = os.path.join(folder, "whole.air")
+            try:
+                # The others can refuse to open files with a size limit
+                result = self._compress_air1(input_path, whole, only="traditional_")
+            except CompressionError:
+                return None
+            if os.path.getsize(whole) >= air2_size:
+                return None
+            with open(whole, "rb") as src, atomic_write(output_path) as out:
+                shutil.copyfileobj(src, out)
+        return result
+
+    def _compress_air1(
+        self, input_path: str, output_path: str, only: str = ""
+    ) -> CompressionResult:
+        """*only* is how the names of the strategies start that may be used."""
         # 1. Analyse
         analysis = self._analyser.analyse(input_path)
 
@@ -220,6 +265,8 @@ class CompressionOrchestrator:
 
         for candidate in candidates:
             if candidate.strategy_name in _READ_ONLY_STRATEGIES:
+                continue
+            if not candidate.strategy_name.startswith(only):
                 continue
             try:
                 # Memory safety check

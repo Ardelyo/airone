@@ -2,6 +2,8 @@
 
 *28 Desember 2026. Status: riset dan usulan. Belum ada kode produk yang berubah.*
 
+*Diperbarui 31 Desember 2026: hasil kirim revisi dengan file asli ada di [riset tahap 2](stage2.md). Angka 271 byte di bawah adalah simulasi; pada revisi asli, median patch Office 12% dari ukuran file.*
+
 ## Jawaban singkat
 
 **Bisa**, dengan janji yang lebih tepat daripada "semua file besar jadi kecil":
@@ -132,7 +134,7 @@ Sifat yang membedakannya dari ZIP:
 
 Isi banyak file dan folder dalam satu `.air`, serta enkripsi, belum dirancang. Tempatnya dipesan di indeks.
 
-**Seberapa baru?** Bongkar-bangun DEFLATE sudah dikerjakan precomp, preflate, PZA, dan `tzip`. Lepton sudah melakukannya untuk JPEG, dan Google Play untuk patch. Jadi penghematan ukurannya bukan penemuan baru. Yang tidak aku temukan adalah satu format terbuka yang menggabungkan PDF + ZIP + Office, mode patch, mode lihat, dan aturan keamanan di bawah. "Belum ketemu" tidak sama dengan "terbukti belum ada".
+**Seberapa baru?** Bongkar-bangun DEFLATE sudah dikerjakan precomp, preflate, PZA, dan `tzip`. Lepton sudah melakukannya untuk JPEG, dan Google Play untuk patch. Jadi penghematan ukurannya bukan penemuan baru. **Koreksi 31 Desember 2026:** laporan ini semula menulis bahwa tidak ada format terbuka yang menggabungkan semuanya. Ternyata ada dua yang sangat dekat, T-saur dan Aqueous. Lihat [riset tahap 2](stage2.md#format-yang-sudah-ada).
 
 ### Aturan keamanan yang masuk sejak awal
 
@@ -163,6 +165,8 @@ Yang bisa lebih cepat adalah **waktu total sampai file diterima**, kalau jaringa
 |---|---:|---:|
 | Bungkus, kirim, buka berurutan (mode cepat) | ±12 Mbps | ±9 Mbps |
 | Sudah dibungkus sebelumnya, hanya waktu pengunduh (mode seimbang) | ±66 Mbps | ±51 Mbps |
+
+**Koreksi 31 Desember 2026:** angka tabel ini terlalu tinggi. Uji tahap 2 dengan inti yang sudah jadi memberi batas ±5 Mbps untuk sekali kirim dan ±25 Mbps untuk file yang disiapkan dulu ([rinciannya](stage2.md#waktu-kirim)).
 
 Ini hitungan dari kecepatan terukur, bukan uji jaringan. Mode patch terutama menghemat **kuota**. Penghematan waktunya terbatas karena penerima harus membongkar file lamanya dulu.
 

@@ -1,0 +1,12 @@
+20 Mbit/s, 10 files: raw 22.89  z19 21.48  std 21.60  std8 18.87  small 20.34  small8 17.82 | wins against raw: {'std': 6, 'std8': 6, 'small': 5, 'small8': 6} against z19 {'std': 4, 'std8': 5, 'small': 4, 'small8': 5}
+    median time to first output {'raw': 0.04, 'z19': 0.09, 'std': 1.83, 'std8': 0.39, 'small': 1.7, 'small8': 0.38}
+    pairs 3 {'raw': 7.39, 'std': 5.37, 'small8': 4.36, 'rawpatch': 1.47, 'light': 0.79}
+50 Mbit/s, 10 files: raw 9.40  z19 8.84  std 11.36  std8 9.13  small 11.08  small8 8.68 | wins against raw: {'std': 2, 'std8': 5, 'small': 3, 'small8': 4} against z19 {'std': 2, 'std8': 3, 'small': 3, 'small8': 4}
+    median time to first output {'raw': 0.04, 'z19': 0.06, 'std': 0.92, 'std8': 0.23, 'small': 0.93, 'small8': 0.25}
+    pairs 3 {'raw': 3.03, 'std': 2.82, 'small8': 2.14, 'rawpatch': 0.67, 'light': 0.68}
+100 Mbit/s, 10 files: raw 4.91  z19 4.63  std 8.32  std8 6.54  small 8.02  small8 6.58 | wins against raw: {'std': 0, 'std8': 2, 'small': 0, 'small8': 2} against z19 {'std': 0, 'std8': 2, 'small': 0, 'small8': 1}
+    median time to first output {'raw': 0.05, 'z19': 0.05, 'std': 0.67, 'std8': 0.18, 'small': 0.67, 'small8': 0.19}
+    pairs 3 {'raw': 1.58, 'std': 2.02, 'small8': 1.82, 'rawpatch': 0.41, 'light': 0.61}
+1000 Mbit/s, 10 files: raw 0.91  z19 0.84  std 6.03  std8 5.43  small 6.05  small8 5.33 | wins against raw: {'std': 0, 'std8': 0, 'small': 0, 'small8': 0} against z19 {'std': 0, 'std8': 0, 'small': 0, 'small8': 0}
+    median time to first output {'raw': 0.04, 'z19': 0.04, 'std': 0.49, 'std8': 0.13, 'small': 0.56, 'small8': 0.13}
+    pairs 3 {'raw': 0.32, 'std': 1.57, 'small8': 1.74, 'rawpatch': 0.16, 'light': 0.59}

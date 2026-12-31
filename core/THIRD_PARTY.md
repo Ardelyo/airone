@@ -44,6 +44,7 @@ without them.
 ## Changes to lepton_jpeg
 
 - The Git revision stored in the output is fixed to 0, and `git-version` is removed.
+- The writer does not read the wall clock, which panics in a browser.
 
 ## Other dependencies
 

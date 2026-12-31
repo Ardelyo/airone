@@ -15,7 +15,7 @@ use crate::{
     pack::{Mode, Output, Summary},
     patch_group::{PatchHead, encode_group},
     plan::{self, BUFFER, LongStream, Node, NodeKind},
-    rebuild::{Group, Rebuilder, thread_pool},
+    rebuild::{Group, Pool, Rebuilder, thread_pool},
     recipe::{self, LANES, MEMORY_UNIT, Op, Reference},
     scan,
     similar::with_adds,
@@ -313,7 +313,7 @@ impl<'a> Draft<'a> {
     fn new(
         base: &'a [u8],
         new: &'a [u8],
-        pool: &rayon::ThreadPool,
+        pool: &Pool,
         check: &mut dyn FnMut() -> Result<()>,
     ) -> Result<Option<Self>> {
         let all = matches(base, new);
@@ -503,7 +503,7 @@ impl<'a> Draft<'a> {
     fn write(
         &mut self,
         plan: &Plan,
-        pool: &rayon::ThreadPool,
+        pool: &Pool,
         mode: Mode,
         out: &mut Vec<u8>,
         progress: &mut dyn FnMut(u64) -> Result<()>,
@@ -718,7 +718,7 @@ fn find_changed(
     new: &[u8],
     index: &Index,
     copied: &Cover,
-    pool: &rayon::ThreadPool,
+    pool: &Pool,
     check: &mut dyn FnMut() -> Result<()>,
 ) -> Result<Option<Vec<Changed>>> {
     let mut changed = Vec::new();

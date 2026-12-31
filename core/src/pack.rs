@@ -11,7 +11,7 @@ use crate::{
     emit, limits,
     long::LongParts,
     plan::{self, BUFFER, LongStream},
-    rebuild::{Group, Rebuilder, thread_pool},
+    rebuild::{Group, Pool, Rebuilder, thread_pool},
     recipe::{self, Op, Part},
     scan,
     unwrap::{self, Item},
@@ -228,7 +228,7 @@ impl<'a> Output<'a> {
 struct Writer<'a> {
     output: Output<'a>,
     level: i32,
-    pool: rayon::ThreadPool,
+    pool: Pool,
     rebuilder: Rebuilder,
 }
 

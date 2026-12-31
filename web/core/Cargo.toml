@@ -1,0 +1,26 @@
+[package]
+name = "airone-web"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99.1"
+description = "The AirOne core for browsers"
+license = "MIT"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+airone-core = { path = "../../core" }
+brotli-decompressor = "6"
+liblzma = { version = "0.4", default-features = false, features = ["wasm"] }
+sha2 = "0.10"
+zstd = "0.13"
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+overflow-checks = true

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{policy}}">
+<meta name="referrer" content="no-referrer">
+<title>AirOne: kecilkan file, buka lagi sama persis</title>
+{{style}}
+</head>
+<body>
+<header>
+  <p class="brand">AirOne</p>
+  <div class="languages" role="group" aria-label="Bahasa / Language">
+    <button type="button" data-lang="id">Indonesia</button>
+    <button type="button" data-lang="en">English</button>
+  </div>
+</header>
+<main>
+  <h1 data-t="headline">Kecilkan file. Buka lagi, sama persis.</h1>
+  <p class="lead" data-t="lead"></p>
+
+  <section id="drop" class="drop">
+    <p class="drop-title" data-t="dropTitle"></p>
+    <p class="drop-hint" data-t="dropHint"></p>
+    <label class="button"><span data-t="choose"></span><input id="pick" type="file" multiple></label>
+    <label class="option"><input id="small" type="checkbox"> <span data-t="small"></span></label>
+  </section>
+
+  <p id="problem" class="problem" role="alert" hidden></p>
+  <ul id="jobs" class="jobs" aria-live="polite"></ul>
+
+  <section class="typical">
+    <h2 data-t="typicalTitle"></h2>
+    <dl id="typical"></dl>
+    <p class="fine" data-t="typicalNote"></p>
+  </section>
+
+  <section class="how">
+    <h2 data-t="howTitle"></h2>
+    <p data-t="how"></p>
+    <p data-t="private"></p>
+  </section>
+  <noscript><p class="problem">AirOne needs JavaScript. AirOne memerlukan JavaScript.</p></noscript>
+</main>
+{{scripts}}
+</body>
+</html>

@@ -6,8 +6,11 @@ use adler2::Adler32;
 use preflate_rs::RecreateStreamProcessor;
 use rayon::prelude::*;
 
+#[cfg(not(target_family = "wasm"))]
+use crate::Error;
+
 use crate::{
-    Error, Result, catch_panic,
+    Result, catch_panic,
     container::{Block, BlockKind},
     damaged, jpeg,
     recipe::{self, CORRECTION_LANE, Content, Deflate, JPEG_LANE, LANES, Op, Part},
@@ -52,24 +55,16 @@ struct LongStream {
 impl Rebuilder {
     /// Returns the output of every operation; nothing for a COPY, because its bytes
     /// are not in the group. Stops soon after the first failure.
-    pub fn rebuild<'a>(
-        &mut self,
-        pool: &rayon::ThreadPool,
-        group: &'a Group,
-    ) -> Result<Vec<Cow<'a, [u8]>>> {
+    pub fn rebuild<'a>(&mut self, pool: &Pool, group: &'a Group) -> Result<Vec<Cow<'a, [u8]>>> {
         self.run(pool, group)
     }
 
     /// Returns the output of every operation, or why it failed.
-    pub fn try_each<'a>(
-        &mut self,
-        pool: &rayon::ThreadPool,
-        group: &'a Group,
-    ) -> Vec<Result<Cow<'a, [u8]>>> {
+    pub fn try_each<'a>(&mut self, pool: &Pool, group: &'a Group) -> Vec<Result<Cow<'a, [u8]>>> {
         self.run(pool, group)
     }
 
-    fn run<'a, C>(&mut self, pool: &rayon::ThreadPool, group: &'a Group) -> C
+    fn run<'a, C>(&mut self, pool: &Pool, group: &'a Group) -> C
     where
         C: FromParallelIterator<Result<Cow<'a, [u8]>>> + Send,
     {
@@ -87,7 +82,7 @@ impl Rebuilder {
 
     fn long_part<'a>(
         &mut self,
-        pool: &rayon::ThreadPool,
+        pool: &Pool,
         d: &'a Deflate,
         unused: &mut Unused<'a>,
     ) -> Result<Vec<u8>> {
@@ -283,10 +278,29 @@ fn png_chunks(zlib_header: [u8; 2], chunks: &[usize], stream: &[u8]) -> Vec<u8> 
     out
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub use rayon::ThreadPool as Pool;
+
+/// A module in a browser has one thread, and a pool of its own cannot be built there.
+/// Parallel iterators then run one after the other.
+#[cfg(target_family = "wasm")]
+pub struct Pool;
+
+#[cfg(target_family = "wasm")]
+impl Pool {
+    pub fn install<T>(&self, work: impl FnOnce() -> T) -> T {
+        work()
+    }
+}
+
 /// A pool of its own for every call: a shared one would hang in a process that
 /// was created with `fork`.
-pub fn thread_pool() -> Result<rayon::ThreadPool> {
-    rayon::ThreadPoolBuilder::new()
+pub fn thread_pool() -> Result<Pool> {
+    #[cfg(target_family = "wasm")]
+    let pool = Ok(Pool);
+    #[cfg(not(target_family = "wasm"))]
+    let pool = rayon::ThreadPoolBuilder::new()
         .build()
-        .map_err(|e| Error::Io(std::io::Error::other(e)))
+        .map_err(|e| Error::Io(std::io::Error::other(e)));
+    pool
 }

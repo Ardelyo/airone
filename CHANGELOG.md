@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ## [Unreleased]
 
 ### Added
+- **AirOne in the browser** (`web/`): a page that makes files smaller, opens `.air` files and sends only the changes to an older version, on the device and without installing anything. `python web/build.py` produces a single HTML file and a static website.
 - **AIR2 format for PDF, ZIP, Office, GZIP and JPEG files.** On 190 public files (195 MB) the result was 65.9% of the original size, or 61.1% with `--mode small`; before it was 87.4%. Every part is rebuilt and compared before it is written. The format is specified in `docs/format/air2.md`.
 - The Rust core in `core/`, an optional package that reads and writes AIR2. Without it, these files are compressed as before, with a warning.
 - `airone compress --mode small`, and `airone decompress --max-output BYTES` for files from strangers. The limit also holds for files that lie about their size. Files stored with a strategy that has no such limit are refused: some JSON files, and images and PDFs from older versions.

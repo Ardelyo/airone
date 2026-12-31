@@ -116,11 +116,13 @@ struct Reservation(usize);
 impl Allowance {
     fn reserve(&'static self, units: usize) -> Reservation {
         let mut free = self.free.lock().unwrap();
-        if free.0 != std::process::id() {
-            *free = (
-                std::process::id(),
-                (limits::JPEG_MEMORY / MEMORY_UNIT) as usize,
-            );
+        // A browser has no processes, and no `fork`
+        #[cfg(target_family = "wasm")]
+        let process = 1;
+        #[cfg(not(target_family = "wasm"))]
+        let process = std::process::id();
+        if free.0 != process {
+            *free = (process, (limits::JPEG_MEMORY / MEMORY_UNIT) as usize);
         }
         while free.1 < units {
             free = self.changed.wait(free).unwrap();

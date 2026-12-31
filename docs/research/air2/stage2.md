@@ -128,7 +128,27 @@ Akhiran `.air` juga sudah dipakai Adobe AIR ([PRONOM fmt/937](https://pronom.nat
 | [Aqueous](https://lifthrasiir.github.io/aqueous/spec/) (draf, Des 2026) | Spesifikasi terbuka yang mengizinkan patch terhadap isi terbongkar; pembuka ikut di dalam arsip | Menurut manualnya, alatnya baru memakai ulang file yang sama persis |
 | [precomp2](https://crates.io/crates/precomp2) (0.4.0) | Bongkar-bangun, dua implementasi, WebAssembly | Patch dan banyak file |
 
-Kami membaca kode dan dokumen mereka, **belum menjalankannya**. Menurut tiruan aturannya, T-saur akan menolak membuat selisih untuk kedua dokumen Word yang diuji. Satu perubahan kecil di sana bisa menghapus keunggulan ini. Keduanya masih baru: crate perintah T-saur baru diunduh 12 kali saat dicek.
+Kami membaca kode dan dokumen ketiganya. T-saur juga kami jalankan; Aqueous dan precomp2 belum.
+
+### Dibandingkan langsung dengan T-saur
+
+T-saur 1.0.0-rc.1 dibangun dari crates.io, lalu file lama dikemas dan file baru dikemas dengan `--ref`. Empat pengaturan dicoba, dan untuk T-saur dipakai yang terkecil per file. Semua 35 file kembali identik.
+
+| Median dari ukuran file baru | Pasang | **AIR2, level 9** | AIR2, level 19 | T-saur terbaik |
+|---|---:|---:|---:|---:|
+| Semua Office segar | 33 | **12,0%** | 10,5% | 24,6% |
+| Word dan ODT | 13 | **14,1%** | 12,9% | 25,4% |
+| Excel | 12 | **13,5%** | 11,5% | 43,0% |
+| PowerPoint | 8 | 2,3% | 2,2% | **1,3%** |
+| 3GPP 22.261, 1,7 MB | 1 | **53 KB** | 45 KB | 298 KB |
+| 3GPP 33.501, 7,7 MB | 1 | **93 KB** | 87 KB | 469 KB |
+
+AIR2 lebih kecil di 28 dari 33 pasang. **Jumlah byte ke-33 file justru dimenangkan T-saur,** 1,9 MB lawan 5,7 MB, karena dua file:
+
+- Satu PowerPoint (14988256): 4,2 MB lawan 44 KB. Ini cacat prototipe yang sudah diketahui: byte mentah file lama tidak diindeks. Harus diperbaiki di produk.
+- Satu Word berisi gambar EMF besar yang berubah (20689060): 573 KB lawan 387 KB. T-saur mencoba xz dan PPMd di samping zstd. Itu juga sebab dua Excel lain lebih kecil di sana.
+
+Jadi keunggulan AIR2 ada pada dokumen yang benar-benar diedit, dan itu cukup untuk melanjutkan. Tapi satu perubahan di T-saur, yaitu acuan selisih yang lebih besar, bisa menghapusnya. Keduanya masih baru: crate perintah T-saur baru diunduh 12 kali saat dicek.
 
 Untuk situs web yang mengirim versi baru dari alamat yang sama, kamus kompresi HTTP ([RFC 9842](https://www.rfc-editor.org/rfc/rfc9842.html)) lebih cocok. Chrome, Edge, dan Firefox 161 mendukungnya; Safari belum.
 
@@ -138,13 +158,13 @@ Untuk situs web yang mengirim versi baru dari alamat yang sama, kamus kompresi H
 
 - **Seberapa sering penerima masih punya versi lama yang belum berubah.** Ini angka terpenting, dan hanya pemakaian nyata yang bisa menjawabnya.
 - File yang diedit dan disimpan berulang di Word, Excel, atau PowerPoint oleh orang kantoran.
-- T-saur dan Aqueous secara langsung.
+- Aqueous secara langsung.
 - Browser sungguhan, ponsel, Windows dan Mac untuk patch, serta internet sungguhan.
 - Batas keamanan yang baru dirancang. Yang sudah dicoba hanya serangan terhadap prototipe tanpa batas.
 
 ## Data
 
-Di [data/stage2](data/stage2): `finished_patches.tsv` (144 patch jadi), `fresh_sources.tsv` (alamat 80 pasangan segar), `pairs.tsv` (korpus beserta alamat sumber), `distances.tsv` (versi yang lebih tua), `engine_pairs.csv` (46 pasang), `other_files.tsv`, dan `transfer_times.txt`.
+Di [data/stage2](data/stage2): `finished_patches.tsv` (144 patch jadi), `fresh_sources.tsv` (alamat 80 pasangan segar), `pairs.tsv` (korpus beserta alamat sumber), `distances.tsv` (versi yang lebih tua), `engine_pairs.csv` (46 pasang), `other_files.tsv`, `tsaur.tsv` (perbandingan dengan T-saur), dan `transfer_times.txt`.
 
 Kode prototipenya ada di [patch-prototype](patch-prototype).
 

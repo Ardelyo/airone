@@ -1,6 +1,6 @@
 # AIR2 Patch Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
 
 **Goal:** `airone compress BARU --base LAMA` menulis file `.air` yang hanya berisi perubahan, dan `airone decompress X.air --base LAMA` mengembalikan file baru sama persis.
 
@@ -54,10 +54,10 @@ docs/format/air2.md, README.md, CHANGELOG.md
 
 Menjalankan kode orang lain, jadi baru dikerjakan setelah pemilik proyek menyetujuinya. Dibangun dari crates.io di folder kerja, di luar repo.
 
-- [ ] Unduh 33 pasang Office dari `docs/research/air2/data/stage2/fresh_sources.tsv`, dengan jeda antarunduhan
-- [ ] Bangun `tsaur` 1.0.0-rc.1; kemas file lama, lalu `pack --ref` file baru, untuk 33 pasang itu dan dua pasang 3GPP
-- [ ] Catat ukuran dan apakah file kembali identik di `stage2.md`; commit
-- [ ] **Berhenti dan lapor ke pemilik** kalau median ukurannya ≤ 110% dari median patch AIR2 (12,0%). Kalau tidak, atau kalau tidak bisa dibangun, catat dan lanjut
+- [x] Unduh 33 pasang Office dari `docs/research/air2/data/stage2/fresh_sources.tsv`, dengan jeda antarunduhan
+- [x] Bangun `tsaur` 1.0.0-rc.1; kemas file lama, lalu `pack --ref` file baru, untuk 33 pasang itu dan dua pasang 3GPP
+- [x] Catat ukuran dan apakah file kembali identik di `stage2.md`; commit
+- [x] **Berhenti dan lapor ke pemilik** kalau median ukurannya ≤ 110% dari median patch AIR2 (12,0%). Kalau tidak, atau kalau tidak bisa dibangun, catat dan lanjut
 
 ### Task 2: Format dan wadah
 

@@ -201,7 +201,7 @@ airone.exceptions.StoredWholeWarning(AirOneWarning)
 
 ### Task 10: CI, dokumentasi, tinjauan
 
-- [ ] `scripts/check_core.py` ikut membuat dan membuka patch beserta file dasarnya, jadi patch dari satu sistem dibuka di kelima sistem; `core.yml` menjalankan `pytest tests/test_air2.py tests/test_air2_patch.py`
-- [ ] README: contoh `--base`, tabel ukuran terukur, kapan patch tidak berguna, catatan privasi dan `--max-output`; CHANGELOG
-- [ ] Peninjauan segar atas seluruh cabang; perbaiki; jalankan semua tes; push
-- [ ] Lapor ke pemilik. Pull request hanya kalau diminta
+- [x] `scripts/check_core.py` ikut membuat dan membuka patch beserta file dasarnya, jadi patch dari satu sistem dibuka di kelima sistem; `core.yml` menjalankan `pytest tests/test_air2.py tests/test_air2_patch.py`
+- [x] README: contoh `--base`, tabel ukuran terukur, kapan patch tidak berguna, catatan privasi dan `--max-output`; CHANGELOG
+- [x] Peninjauan segar atas seluruh cabang; perbaiki; jalankan semua tes; push
+- [x] Lapor ke pemilik. Pull request hanya kalau diminta

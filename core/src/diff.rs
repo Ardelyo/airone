@@ -345,8 +345,9 @@ impl Index {
                 queue.push((now, Reverse(piece)));
                 continue;
             }
-            let bytes = votes * rate;
-            if bytes < 64 || (bytes * 64) < self.pieces[piece as usize].segment.len as usize {
+            // u64: in a browser usize has 32 bits, and a repeating file overflows them
+            let bytes = votes as u64 * rate as u64;
+            if bytes < 64 || bytes * 64 < self.pieces[piece as usize].segment.len {
                 // Later ones have fewer votes, but may be shorter
                 if bytes < 64 {
                     break;

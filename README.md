@@ -108,6 +108,18 @@ AirOne v1.0
 
 ---
 
+## In the browser
+
+`.air` files can be made and opened in a web browser, without installing AirOne. The files stay on the device: nothing is uploaded, and the security policy of the page forbids it to send them anywhere.
+
+```bash
+python web/build.py
+```
+
+This needs [Rust](https://rustup.rs) 1.99.1 or newer with the target `wasm32-unknown-unknown`, and clang. It produces `web/dist/airone.html`, a single file that works when opened from disk, and `web/dist/site/`, to put on a web server. See [web/README.md](web/README.md) for what it can and cannot do.
+
+---
+
 ## Installation
 
 Requires Python 3.9 or newer. AirOne is not on PyPI, so install it from source:

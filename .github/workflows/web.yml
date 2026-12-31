@@ -1,0 +1,88 @@
+# Builds the browser app and tests it against the Python AirOne. When the owner publishes
+# a release, airone.html and its checksum are attached to it. Nothing is hosted.
+name: AirOne web
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Browser app
+    runs-on: ubuntu-24.04
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Rust, clang and LLVM
+        run: |
+          rustup update --no-self-update stable
+          rustup target add wasm32-unknown-unknown
+          sudo apt-get update
+          sudo apt-get install -y clang llvm
+
+      - name: Build
+        run: python web/build.py
+
+      - name: Install AirOne with its core
+        run: |
+          pip install ./core
+          pip install -e .
+
+      - name: Test the engine
+        run: node --test web/test/engine.test.mjs
+        env:
+          PYTHON: python
+
+      - name: Test the page in Chromium
+        run: |
+          npm install --no-save --no-package-lock --prefix "$RUNNER_TEMP/pw" playwright@1.63.0
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node --test web/test/browser.test.mjs
+        env:
+          PYTHON: python
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: airone-web
+          path: web/dist
+
+  attach:
+    name: Attach airone.html to the release
+    if: github.event_name == 'release'
+    needs: test
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: airone-web
+          path: dist
+
+      - name: Upload
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          sha256sum airone.html > airone.html.sha256
+          gh release upload "$TAG" airone.html airone.html.sha256

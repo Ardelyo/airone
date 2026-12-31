@@ -6,7 +6,6 @@
 
 use std::cmp;
 use std::io::{BufRead, Cursor, Seek, Write};
-use std::time::Instant;
 
 use byteorder::{LittleEndian, WriteBytesExt};
 use default_boxed::DefaultBoxed;
@@ -243,7 +242,8 @@ fn run_lepton_encoder_threads<W: Write>(
     features: &EnabledFeatures,
     thread_pool: &dyn LeptonThreadPool,
 ) -> Result<Metrics> {
-    let wall_time = Instant::now();
+    // CpuTimeMeasure, because browsers have no clock and `Instant::now` panics there
+    let wall_time = CpuTimeMeasure::new();
 
     // Get number of threads. Verify that it is at most MAX_THREADS and fits in 4 bits for serialization.
     let num_threads = thread_handoffs.len();

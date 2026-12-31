@@ -34,7 +34,7 @@ Saat membuka, `--base` boleh berupa folder. AirOne mencari di folder itu file de
 |---|---|---|
 | File baru kembali identik | 100%, atau ada kesalahan | 144 dari 144 patch |
 | Median patch, 33 pasang Office segar, mode `standard` | ≤ 13% dari file baru | 12,0% |
-| Patch hanya dipakai kalau jelas lebih kecil | ≤ 20% dari file baru, atau ≤ 80% dari file utuh | belum ada aturannya |
+| Patch hanya dipakai kalau jelas lebih kecil | ≤ 80% dari file utuh | belum ada aturannya |
 | Patch rusak atau versi lama yang salah | ditolak; file yang sudah ada tetap utuh | patch rusak membuat prototipe berhenti mendadak |
 | Patch yang sengaja dibuat berat | berhenti di batas kerja | 127 byte membuat prototipe bekerja 23 detik |
 | Patch buatan satu sistem terbuka di lima sistem | ya | baru Linux x64 |
@@ -159,8 +159,8 @@ Hasil ditulis ke file sementara dan baru menggantikan file tujuan setelah SHA-25
 ### Aturan memilih
 
 1. Buat patch pada level mode yang dipilih: `standard` = 9, `small` = 19.
-2. Kalau patch ≤ 20% dari file baru, pakai patch.
-3. Kalau lebih, simpan juga file utuh seperti `compress` tanpa `--base`. Pakai patch hanya bila ≤ 80% dari file utuh itu.
+2. Buat juga file utuh seperti `compress` tanpa `--base`, tapi berhenti begitu ukurannya melewati patch ÷ 0,8. Untuk patch kecil, ini berhenti hampir seketika.
+3. Pakai patch hanya bila ≤ 80% dari file utuh itu. Rancangan awal langsung memakai patch yang ≤ 20% dari file baru. Itu salah untuk log, CSV, dan JSON: file utuhnya pun di bawah 20%, jadi patch bisa lebih besar daripada file utuh.
 4. Kalau file utuh yang dipakai, AirOne mengatakannya: *"The versions differ too much, so the whole file was stored. It opens without the older version."*
 
 File disimpan utuh juga kalau file dasar kosong, kalau salah satu file di atas 512 MiB, atau kalau isi file lama atau baru setelah dibongkar melewati 2 GiB. Penulis memuat kedua file di memori.

@@ -6,13 +6,14 @@ Drives the full compression pipeline end-to-end:
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import tempfile
 import time
 import warnings
 from dataclasses import dataclass
-from typing import Optional
+from typing import Optional, Tuple
 
 import zstandard
 
@@ -88,16 +89,21 @@ def _strategy_of(metadata: dict) -> str:
     return "traditional_zstd"
 
 
-# Changes to an older version are used if they are smaller than this part of the
-# original, or than this part of the whole file as AirOne stores it otherwise.
-_SMALL_PATCH = 0.2
+# Changes to an older version are used if they have at most this part of the size of the
+# whole file as AirOne stores it otherwise. The older version is a burden.
 _WORTHWHILE_PATCH = 0.8
+# The slow compressors are not tried if they would have to make the file smaller than
+# this part of what a quick run of zstd gives.
+_BEST_GAIN = 0.4
 
 # If AIR2 finds little to take apart, general compressors can do better. A quick run of
 # zstd tells: it gets close to the size of the AIR2 file. "Close" is more generous if
 # much can be gained. The others are slow, so other files, and large ones, are not tried
-# twice.
+# twice. Neither are archives of videos and the like, which zstd does not make smaller: the
+# others gain less than 1% there, and that is not worth it from a few MB on.
 _WHOLE_MAX = 64 * 1024 * 1024
+_WHOLE_GAIN = 0.995
+_WHOLE_MAX_WITHOUT_GAIN = 8 * 1024 * 1024
 _WHOLE_CLOSE = 1.02
 _WHOLE_RATIO = 0.7
 _WHOLE_CLOSE_IF_SMALL = 1.1
@@ -134,6 +140,28 @@ def _check_restored(raw_data: bytes, container: dict, strategy_name: str) -> Opt
         "The restored data does not match the original file. "
         "The .air file is damaged, so nothing was written."
     )
+
+
+class _TooLarge(Exception):
+    """The file is not needed, because it became too large."""
+
+
+class _Buffer(io.BytesIO):
+    """Stops whoever writes *below* or more bytes to it."""
+
+    def __init__(self, below: Optional[float]) -> None:
+        super().__init__()
+        self._below = below
+
+    def write(self, data) -> int:
+        if self._below is not None and self.tell() + len(data) >= self._below:
+            raise _TooLarge
+        return super().write(data)
+
+
+def _quick_size(path: str) -> int:
+    with open(path, "rb") as fh:
+        return len(zstandard.ZstdCompressor(level=3).compress(fh.read()))
 
 
 def _warn_stored_whole(reason: str) -> None:
@@ -209,10 +237,16 @@ class CompressionOrchestrator:
             return self._compress_changes(base, input_path, output_path, progress)
         if self._use_air2 and air2.supports(input_path):
             if air2.is_available():
-                result = air2.compress_file(
-                    input_path, output_path, self._config.mode, progress
-                )
-                return self._smaller_as_a_whole(input_path, output_path) or result
+                if os.path.getsize(input_path) > _WHOLE_MAX:
+                    return air2.compress_file(
+                        input_path, output_path, self._config.mode, progress
+                    )
+                whole = self._whole(input_path, progress=progress)
+                assert whole is not None  # there is no limit
+                # Only now, because the output can be the input
+                with atomic_write(output_path) as out:
+                    out.write(whole[1])
+                return whole[0]
             warnings.warn(
                 f"{input_path} could become smaller. {air2.CORE_MISSING}",
                 CoreMissingWarning,
@@ -220,35 +254,58 @@ class CompressionOrchestrator:
             )
         return self._compress_air1(input_path, output_path)
 
-    def _smaller_as_a_whole(
-        self, input_path: str, output_path: str
-    ) -> Optional[CompressionResult]:
-        """Replace the AIR2 file at *output_path* if a general compressor does better."""
-        air2_size = os.path.getsize(output_path)
+    def _whole(
+        self,
+        input_path: str,
+        below: Optional[float] = None,
+        progress: Optional[air2.Progress] = None,
+    ) -> Optional[Tuple[CompressionResult, bytes]]:
+        """
+        The smallest way to store the whole file, as the result and the content of the
+        .air file. With *below*, None if that is not smaller than so many bytes, or
+        clearly will not be.
+        """
+        best: Optional[Tuple[CompressionResult, bytes]] = None
         size = os.path.getsize(input_path)
-        if size > _WHOLE_MAX:
-            return None
-        with open(input_path, "rb") as fh:
-            quick = len(zstandard.ZstdCompressor(level=3).compress(fh.read()))
-        close = _WHOLE_CLOSE_IF_SMALL if quick < _WHOLE_RATIO * size else _WHOLE_CLOSE
-        if quick > close * air2_size:
-            return None
-        with tempfile.TemporaryDirectory(prefix="airone-") as folder:
-            whole = os.path.join(folder, "whole.air")
+        by_air2 = self._use_air2 and air2.is_available() and air2.supports(input_path)
+        if by_air2:
+            buffer = _Buffer(below)
             try:
-                # The others can refuse to open files with a size limit
-                result = self._compress_air1(input_path, whole, only="traditional_")
-            except CompressionError:
-                return None
-            if os.path.getsize(whole) >= air2_size:
-                return None
-            with open(whole, "rb") as src, atomic_write(output_path) as out:
-                shutil.copyfileobj(src, out)
+                result = air2.compress(input_path, buffer, self._config.mode, progress)
+                best = result, buffer.getvalue()
+            except _TooLarge:
+                pass
+            if size > _WHOLE_MAX:
+                return best
+
+        if best is not None:
+            quick = _quick_size(input_path)
+            close = _WHOLE_CLOSE_IF_SMALL if quick < _WHOLE_RATIO * size else _WHOLE_CLOSE
+            if quick > close * len(best[1]):
+                return best
+            if quick > _WHOLE_GAIN * size and size > _WHOLE_MAX_WITHOUT_GAIN:
+                return best
+        elif below is not None and below < _BEST_GAIN * _quick_size(input_path):
+            return None
+
+        try:
+            # The others can refuse to open files with a size limit
+            result = self._best_air1(input_path, only="traditional_" if by_air2 else "")
+        except CompressionError:
+            if by_air2:
+                return best
+            raise
+        data = AirFileFormat.encode(result)
+        if best is not None and len(best[1]) <= len(data):
+            return best
+        return None if below is not None and len(data) >= below else (result, data)
+
+    def _compress_air1(self, input_path: str, output_path: str) -> CompressionResult:
+        result = self._best_air1(input_path)
+        AirFileFormat.write(output_path, result)
         return result
 
-    def _compress_air1(
-        self, input_path: str, output_path: str, only: str = ""
-    ) -> CompressionResult:
+    def _best_air1(self, input_path: str, only: str = "") -> CompressionResult:
         """*only* is how the names of the strategies start that may be used."""
         # 1. Analyse
         analysis = self._analyser.analyse(input_path)
@@ -305,14 +362,12 @@ class CompressionOrchestrator:
         if best_result is None:
             raise CompressionError(f"All strategies failed for: {input_path}")
 
-        # 5. Write .air file, with what decompress_file needs to open and check it
+        # 5. Add what decompress_file needs to open and check it
         best_result.metadata = {
             **best_result.metadata,
             "strategy_name": best_result.strategy_name,
             "sha256": get_hash(raw_data),
         }
-        AirFileFormat.write(output_path, best_result)
-
         return best_result
 
     def _compress_changes(
@@ -335,17 +390,15 @@ class CompressionOrchestrator:
             _warn_stored_whole(patch)
             return result
 
+        # Stops early if the whole file becomes too large, so this is quick for small patches
+        whole = self._whole(input_path, below=len(patch) / _WORTHWHILE_PATCH)
+        if whole is not None:
+            result, data = whole
+            with atomic_write(output_path) as out:
+                out.write(data)
+            _warn_stored_whole("The versions differ too much")
+            return result
         size = os.path.getsize(input_path)
-        if len(patch) > _SMALL_PATCH * size:
-            # The older version is a burden, so it has to be worth it
-            with tempfile.TemporaryDirectory(prefix="airone-") as folder:
-                whole = os.path.join(folder, "whole.air")
-                result = self.compress_file(input_path, whole, progress)
-                if len(patch) > _WORTHWHILE_PATCH * os.path.getsize(whole):
-                    with open(whole, "rb") as src, atomic_write(output_path) as out:
-                        shutil.copyfileobj(src, out)
-                    _warn_stored_whole("The versions differ too much")
-                    return result
         with atomic_write(output_path) as out:
             out.write(patch)
         return CompressionResult(

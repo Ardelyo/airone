@@ -180,6 +180,24 @@ Terhadap T-saur, pada 33 pasang Office yang sama: lebih kecil di 29 pasang, dan 
 - Memori pada 80 pasangan segar: paling banyak 0,7 GB untuk membuat dan 0,3 GB untuk membuka.
 - **File utuh:** kalau zstd biasa mendekati ukuran AIR2, AirOne juga mencoba cara lamanya dan menyimpan yang terkecil. Dari 190 file korpus tahap 1, tidak ada lagi yang lebih besar daripada versi sebelum AIR2 (sebelumnya tujuh, sampai 2%). Mengompres jadi sekitar 15% lebih lama.
 
+### Tinjauan akhir
+
+Empat peninjau baru mencari kesalahan di kode jadi, dan pemeriksa lain mengulang tiap temuan. Yang diperbaiki:
+
+- **Kritis:** mengompres file ke namanya sendiri bisa menyimpan file AIR2-nya sebagai "aslinya". Pada 83 file publik kecil ini terjadi 12 kali. Penyebabnya penjaga ukuran, yang membaca file asal setelah file itu diganti.
+- **Penting:** patch bisa lebih besar daripada file utuh untuk log, JSON, dan CSV. Sekarang file utuh selalu ikut dibandingkan, dan berhenti lebih awal kalau sudah kalah.
+- **Penting:** deretan nol atau pola berulang yang memanjang membuat pembuatan patch sangat lambat. ZIP 300 KB butuh lebih dari 100 detik, sekarang 0,3 detik.
+- **Penting:** folder sementara yang penuh menggagalkan `compress`. Folder itu tidak dipakai lagi.
+- **Format:** ukuran jendela zstd, cara menghitung kerja, kedalaman, dan penomoran sekarang tertulis pasti, karena tidak bisa diubah setelah rilis.
+
+Setelah perbaikan, total 80 pasangan segar 16,85 MB. Arsip 96 MB lewat produk butuh 85 detik untuk dibuat (termasuk membandingkan dengan file utuh) dan 18 detik untuk dibuka.
+
+Yang diketahui dan dibiarkan:
+
+- Satu aliran rusak di versi lama bisa membuat patch tidak mungkin, walaupun bagian lain bisa dipakai. File lalu disimpan utuh.
+- Begitu juga kalau file baru mengulang versi lama lebih dari 16 kali.
+- `--base` berupa folder tidak menyebut file yang cocok ukurannya tapi tidak bisa dibaca.
+
 ## Belum diuji
 
 - **Seberapa sering penerima masih punya versi lama yang belum berubah.** Ini angka terpenting, dan hanya pemakaian nyata yang bisa menjawabnya.

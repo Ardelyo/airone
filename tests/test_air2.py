@@ -252,12 +252,46 @@ def test_never_larger_than_the_general_compressors(tmp_path, docx, monkeypatch):
     def refuse(*args, **kwargs):
         raise AssertionError("tried twice")
 
-    monkeypatch.setattr(CompressionOrchestrator, "_compress_air1", refuse)
+    monkeypatch.setattr(CompressionOrchestrator, "_best_air1", refuse)
     AirOne().compress_file(str(docx), str(packed))
     assert packed.read_bytes()[:4] == air2.MAGIC
     monkeypatch.setattr(orchestrator_module, "_WHOLE_MAX", path.stat().st_size - 1)
     AirOne().compress_file(str(path), str(packed))
     assert packed.read_bytes()[:4] == air2.MAGIC
+
+
+@needs_core
+@pytest.mark.parametrize("output", ["same", "link", "hard link"])
+def test_a_file_can_be_compressed_onto_itself(tmp_path, output):
+    # Its AIR2 file can be compressed again
+    data = (GOLDEN / "long.gz").read_bytes()
+    path, back = tmp_path / "data.gz", tmp_path / "back"
+    path.write_bytes(data)
+    target = path if output == "same" else tmp_path / "other"
+    if output == "link":
+        target.symlink_to(path)
+    elif output == "hard link":
+        os.link(path, target)
+    result = AirOne().compress_file(str(path), str(target))
+    assert result.original_size == len(data)
+    AirOne().decompress_file(str(target), str(back))
+    assert back.read_bytes() == data
+
+
+@needs_core
+def test_large_videos_are_not_tried_twice(tmp_path, monkeypatch):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("video.mp4", random.Random(1).randbytes(9_000_000))
+    path = tmp_path / "video.zip"
+    path.write_bytes(buf.getvalue())
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("tried twice")
+
+    monkeypatch.setattr(CompressionOrchestrator, "_best_air1", refuse, raising=False)
+    monkeypatch.setattr(CompressionOrchestrator, "_compress_air1", refuse, raising=False)
+    AirOne().compress_file(str(path), str(tmp_path / "video.air"))
 
 
 def test_without_core_compress_works_and_says_so(tmp_path, docx, without_core):

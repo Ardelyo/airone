@@ -175,24 +175,19 @@ def test_unrelated_files_are_stored_whole(tmp_path):
 
 
 @pytest.mark.parametrize("patch_size, whole_size, chosen", [
-    (200, 201, "patch"), (201, 252, "patch"), (201, 251, "whole"), (1000, 100, "whole"),
+    (200, 250, "patch"), (200, 249, "whole"), (20, 24, "whole"), (1000, 100, "whole"),
 ])
 def test_choice(tmp_path, monkeypatch, patch_size, whole_size, chosen):
     old, new, out = (tmp_path / name for name in ("old", "new", "out"))
     old.write_bytes(b"old")
     new.write_bytes(bytes(1000))
     airone = AirOne()
-    whole = airone.orchestrator.compress_file
     monkeypatch.setattr(air2, "make_patch", lambda *args: bytes(patch_size))
 
-    def compress_file(input_path, output_path, progress=None, base=None):
-        if base is not None:
-            return whole(input_path, output_path, progress, base)
-        with open(output_path, "wb") as fh:
-            fh.write(b"w" * whole_size)
-        return "whole"
+    def whole(input_path, below=None, progress=None):
+        return ("whole", b"w" * whole_size) if whole_size < below else None
 
-    monkeypatch.setattr(airone.orchestrator, "compress_file", compress_file)
+    monkeypatch.setattr(airone.orchestrator, "_whole", whole)
     if chosen == "whole":
         with pytest.warns(StoredWholeWarning, match="differ too much"):
             assert airone.compress_file(str(new), str(out), base=str(old)) == "whole"
@@ -223,7 +218,58 @@ def test_empty_and_large_files_are_stored_whole(tmp_path, old, new, monkeypatch)
     check(old, new, "too large")
     monkeypatch.undo()
     monkeypatch.setattr(core, "pack_patch", lambda *args: None)
-    check(old, new, "too much content")
+    check(old, new, "cannot be stored as changes")
+
+
+def logs(seed):
+    rng = random.Random(seed)
+    lines = (
+        b"2026-12-%02d %02d:%02d INFO request %d served in %d ms\n"
+        % (rng.randint(1, 31), rng.randrange(24), rng.randrange(60), rng.randrange(10**6), i % 90)
+        for i in range(12_000)
+    )
+    return b"".join(lines)
+
+
+@pytest.mark.parametrize("kind", ["log", "docx"])
+def test_a_patch_is_never_larger_than_the_whole_file(tmp_path, kind):
+    """Text that becomes very small either way, and nothing in common."""
+    old, new, out, whole = (tmp_path / name for name in ("old", "new", "out", "whole"))
+    for path, seed in ((old, 1), (new, 2)):
+        path.write_bytes(logs(seed) if kind == "log" else make_docx(logs(seed)))
+    AirOne().compress_file(str(new), str(whole))
+    with pytest.warns(StoredWholeWarning, match="differ too much"):
+        AirOne().compress_file(str(new), str(out), base=str(old))
+    assert out.read_bytes() == whole.read_bytes()
+
+
+def test_a_small_patch_is_found_without_storing_the_whole_file(tmp_path, monkeypatch):
+    old, new, out = (tmp_path / name for name in ("old", "new", "out"))
+    data = text(5, 400_000)
+    old.write_bytes(data)
+    new.write_bytes(data[:200_000] + b"new" + data[200_000:])
+
+    def refuse(*args, **kwargs):
+        raise AssertionError("tried a slow compressor")
+
+    airone = AirOne()
+    monkeypatch.setattr(airone.orchestrator, "_best_air1", refuse)
+    airone.compress_file(str(new), str(out), base=str(old))
+    assert out.stat().st_size < 1000
+
+
+def test_no_temporary_folder_is_needed(tmp_path, monkeypatch):
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    old, new, out = (tmp_path / name for name in ("old.zip", "new.zip", "out"))
+    old.write_bytes(make_docx(logs(1)))
+    new.write_bytes(make_docx(logs(2)))
+    monkeypatch.setattr("tempfile.TemporaryDirectory", full)
+    monkeypatch.setattr("tempfile.mkstemp", full)
+    AirOne().compress_file(str(new), str(out))
+    with pytest.warns(StoredWholeWarning):
+        AirOne().compress_file(str(new), str(out), base=str(old))
 
 
 def test_the_wrong_base(tmp_path, old, patch):
@@ -305,7 +351,7 @@ def test_a_patch_that_claims_a_huge_size(tmp_path):
     old, new, out, back = (tmp_path / name for name in ("old", "new", "out.air", "back"))
     old.write_bytes(b"old")
     new.write_bytes(bytes(100 << 20))
-    AirOne().compress_file(str(new), str(out), base=str(old))
+    out.write_bytes(air2.make_patch(str(old), str(new)))
     result = run("decompress", out, "-o", back, "--base", old)
     assert result.exit_code != 0 and not back.exists()
     assert "--max-output" in result.output

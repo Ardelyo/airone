@@ -63,12 +63,23 @@ def compress_file(
 ) -> CompressionResult:
     """Write *input_path* to *output_path* as an AIR2 file."""
     _check_mode(mode)
+    with atomic_write(output_path) as out:
+        return compress(input_path, out, mode, progress)
+
+
+def compress(
+    input_path: str,
+    out: BinaryIO,
+    mode: str = "standard",
+    progress: Optional[Progress] = None,
+) -> CompressionResult:
+    """Write *input_path* to *out* as an AIR2 file."""
+    _check_mode(mode)
     started = time.perf_counter()
     with open(input_path, "rb") as src:
         size = os.fstat(src.fileno()).st_size
         try:
-            with atomic_write(output_path) as out:
-                packed_size = airone_core.pack(src, size, out, mode, progress)
+            packed_size = airone_core.pack(src, size, out, mode, progress)
         except airone_core.CoreError as exc:
             raise CompressionError(f"{input_path}: {exc}") from exc
     return CompressionResult(
@@ -116,7 +127,7 @@ def make_patch(
         size = airone_core.pack_patch(base, new, out, mode, progress)
     except airone_core.CoreError as exc:
         raise CompressionError(f"{input_path}: {exc}") from exc
-    return "The files have too much content to compare" if size is None else out.getvalue()
+    return "These versions cannot be stored as changes" if size is None else out.getvalue()
 
 
 def decompress(

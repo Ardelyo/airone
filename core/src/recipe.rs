@@ -2,7 +2,7 @@
 
 use crate::{
     Result, damaged, limits,
-    varint::{get_byte, get_len, put},
+    varint::{get, get_byte, get_len, get_signed, put, put_signed},
 };
 
 pub const LANES: usize = 8;
@@ -15,6 +15,7 @@ const RAW: u8 = 1;
 const DEFLATE: u8 = 2;
 const PNG: u8 = 3;
 const JPEG: u8 = 4;
+const COPY: u8 = 5;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
@@ -32,6 +33,11 @@ pub enum Op {
         lepton_len: usize,
         output_len: usize,
         memory_units: usize,
+    },
+    /// Bytes of the base file. Only in patches, and only at the top level.
+    Copy {
+        from: u64,
+        len: u64,
     },
 }
 
@@ -68,13 +74,15 @@ impl Part {
 }
 
 impl Op {
-    pub fn output_len(&self) -> usize {
-        match self {
+    pub fn output_len(&self) -> u64 {
+        let len = match self {
             Op::Raw { len, .. } => *len,
             Op::Deflate(d) => d.stream_len + if d.adler { 4 } else { 0 },
             Op::Png { chunks, .. } => chunks.iter().map(|len| len + 12).sum(),
             Op::Jpeg { output_len, .. } => *output_len,
-        }
+            Op::Copy { len, .. } => return *len,
+        };
+        len as u64
     }
 
     /// The part of a long stream that this operation holds.
@@ -88,7 +96,15 @@ impl Op {
 
 pub fn encode(ops: &[Op]) -> Vec<u8> {
     let mut out = Vec::new();
-    ops.iter().for_each(|op| encode_op(&mut out, op));
+    let mut copied_to = 0;
+    for op in ops {
+        encode_op(&mut out, op);
+        if let Op::Copy { from, len } = *op {
+            put_signed(&mut out, from.wrapping_sub(copied_to) as i64);
+            put(&mut out, len);
+            copied_to = from.wrapping_add(len);
+        }
+    }
     out
 }
 
@@ -123,6 +139,8 @@ fn encode_op(out: &mut Vec<u8>, op: &Op) {
             put(out, *output_len as u64);
             put(out, *memory_units as u64);
         }
+        // Its numbers depend on the copy before
+        Op::Copy { .. } => out.push(COPY),
     }
 }
 
@@ -170,6 +188,14 @@ impl Usage {
         Ok(())
     }
 
+    fn operation(&mut self) -> Result<()> {
+        self.operations += 1;
+        if self.operations > limits::OPERATIONS {
+            return damaged("a recipe has too many operations");
+        }
+        Ok(())
+    }
+
     fn stream(&mut self) -> Result<()> {
         self.streams += 1;
         if self.streams > limits::STREAMS {
@@ -181,12 +207,29 @@ impl Usage {
 
 /// Reads the recipe of a group whose lanes have these lengths, and checks all of
 /// it before anything is built. The result is not empty, because a block never is.
-pub fn parse(mut data: &[u8], lane_lens: [usize; LANES]) -> Result<Vec<Op>> {
+/// `base_len` is the size of the base file if the group belongs to a patch.
+pub fn parse(mut data: &[u8], lane_lens: [usize; LANES], base_len: Option<u64>) -> Result<Vec<Op>> {
     let mut usage = Usage::default();
     let mut ops = Vec::new();
+    let mut copied_to = 0;
     while !data.is_empty() {
+        if let (Some(base_len), COPY) = (base_len, data[0]) {
+            data = &data[1..];
+            usage.operation()?;
+            let from = u64::checked_add_signed(copied_to, get_signed(&mut data)?);
+            let len = get(&mut data)?;
+            let end = from.and_then(|from| from.checked_add(len));
+            match (from, end) {
+                (Some(from), Some(end)) if len > 0 && end <= base_len => {
+                    ops.push(Op::Copy { from, len });
+                    copied_to = end;
+                }
+                _ => return damaged("a copy is outside of the older version"),
+            }
+            continue;
+        }
         let op = parse_op(&mut data, &mut usage, 1)?;
-        usage.build(op.output_len())?;
+        usage.build(op.output_len() as usize)?;
         ops.push(op);
     }
     if usage.lanes != lane_lens {
@@ -202,10 +245,7 @@ fn parse_op(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<Op> {
     if depth > limits::DEPTH {
         return damaged("a recipe is nested too deeply");
     }
-    usage.operations += 1;
-    if usage.operations > limits::OPERATIONS {
-        return damaged("a recipe has too many operations");
-    }
+    usage.operation()?;
     let code = get_byte(data)?;
     if code != RAW {
         usage.stream()?;
@@ -308,7 +348,7 @@ fn parse_deflate(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<De
         let mut total = 0;
         for _ in 0..count {
             let op = parse_op(data, usage, depth + 1)?;
-            total += op.output_len();
+            total += op.output_len() as usize;
             if total > content_len {
                 break;
             }

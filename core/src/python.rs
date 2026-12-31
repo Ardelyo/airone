@@ -1,7 +1,7 @@
 //! The Python module `airone_core`. Sources and outputs are binary file objects, so
 //! that Python decides how files are opened and replaced.
 
-use std::io::{self, BufReader, BufWriter, Read, Write};
+use std::io::{self, BufReader, BufWriter, Read, Seek, SeekFrom, Write};
 
 use pyo3::{
     create_exception,
@@ -10,7 +10,7 @@ use pyo3::{
     types::{PyBytes, PyDict},
 };
 
-use crate::{Error, Mode, Result};
+use crate::{Base, BaseId, Error, Mode, Result};
 
 create_exception!(
     airone_core,
@@ -30,6 +30,13 @@ create_exception!(
     CoreError,
     "The original is larger than max_output. The second argument is its size."
 );
+create_exception!(
+    airone_core,
+    BaseError,
+    CoreError,
+    "The AIR2 file is a patch, and its base file is missing or another one. The \
+     arguments after the message are the size and SHA-256 of the right one."
+);
 
 impl From<Error> for PyErr {
     fn from(error: Error) -> Self {
@@ -39,9 +46,19 @@ impl From<Error> for PyErr {
             Error::Io(error) => error.into(),
             Error::Damaged(_) => DamagedError::new_err(message),
             Error::TooLarge { original_size } => TooLargeError::new_err((message, original_size)),
+            Error::NeedsBase(id) | Error::WrongBase(id) => {
+                let (size, sha256) = describe(&id);
+                BaseError::new_err((message, size, sha256))
+            }
             Error::SourceChanged | Error::Internal(_) => CoreError::new_err(message),
         }
     }
+}
+
+/// Size and SHA-256 as Python gets them.
+fn describe(id: &BaseId) -> (u64, String) {
+    let sha256 = id.sha256.iter().map(|b| format!("{b:02x}")).collect();
+    (id.size, sha256)
 }
 
 const BUFFER: usize = 1 << 20;
@@ -63,6 +80,55 @@ impl Read for Source {
             buf[..data.len()].copy_from_slice(data);
             Ok(data.len())
         })
+    }
+}
+
+impl Seek for Source {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let (offset, whence) = match to {
+            SeekFrom::Start(at) => (at as i64, 0),
+            SeekFrom::Current(by) => (by, 1),
+            SeekFrom::End(by) => (by, 2),
+        };
+        Python::attach(|py| {
+            let position = self.0.call_method1(py, "seek", (offset, whence))?;
+            Ok(position.extract::<u64>(py)?)
+        })
+    }
+}
+
+/// A file object that can seek.
+struct BaseFile {
+    file: BufReader<Source>,
+    size: u64,
+    position: u64,
+}
+
+impl BaseFile {
+    fn new(file: Py<PyAny>) -> io::Result<Self> {
+        let mut file = BufReader::with_capacity(1 << 16, Source(file));
+        let size = file.seek(SeekFrom::End(0))?;
+        Ok(Self {
+            file,
+            size,
+            position: size,
+        })
+    }
+}
+
+impl Base for BaseFile {
+    fn size(&self) -> u64 {
+        self.size
+    }
+
+    fn read_at(&mut self, buf: &mut [u8], at: u64) -> io::Result<()> {
+        // Keeps the buffer if `at` is near
+        self.file
+            .seek_relative(at.wrapping_sub(self.position) as i64)?;
+        self.position = at;
+        self.file.read_exact(buf)?;
+        self.position += buf.len() as u64;
+        Ok(())
     }
 }
 
@@ -127,20 +193,28 @@ fn pack(
 
 /// Restore the AIR2 file `src` to `out` and return the original size. What was
 /// written to `out` is only valid if this returns. `max_output` limits the size.
+/// `base` is a file object that can seek. Only patches need it.
 #[pyfunction]
-#[pyo3(signature = (src, out, max_output = None, progress = None))]
+#[pyo3(signature = (src, out, max_output = None, progress = None, base = None))]
 fn unpack(
     py: Python,
     src: Py<PyAny>,
     out: Py<PyAny>,
     max_output: Option<u64>,
     progress: Option<Py<PyAny>>,
+    base: Option<Py<PyAny>>,
 ) -> PyResult<u64> {
     py.detach(|| {
         let mut out = BufWriter::with_capacity(BUFFER, Output(out));
         let progress = &mut |done, total| report(progress.as_ref(), done, total);
         let mut src = BufReader::with_capacity(BUFFER, Source(src));
-        let size = crate::unpack(&mut src, &mut out, max_output, progress)?;
+        let size = match base {
+            Some(base) => {
+                let base = &mut BaseFile::new(base).map_err(Error::Io)?;
+                crate::unpack_patch(&mut src, base, &mut out, max_output, progress)?
+            }
+            None => crate::unpack(&mut src, &mut out, max_output, progress)?,
+        };
         out.flush()?;
         Ok(size)
     })
@@ -155,6 +229,7 @@ fn info<'py>(py: Python<'py>, src: Py<PyAny>) -> PyResult<Bound<'py, PyDict>> {
     dict.set_item("packed_size", info.packed_size)?;
     dict.set_item("groups", info.groups)?;
     dict.set_item("lanes", info.lanes)?;
+    dict.set_item("base", info.base.as_ref().map(describe))?;
     Ok(dict)
 }
 
@@ -178,6 +253,7 @@ fn airone_core(m: &Bound<PyModule>) -> PyResult<()> {
     m.add("__version__", env!("CARGO_PKG_VERSION"))?;
     m.add("CoreError", m.py().get_type::<CoreError>())?;
     m.add("DamagedError", m.py().get_type::<DamagedError>())?;
+    m.add("BaseError", m.py().get_type::<BaseError>())?;
     m.add("TooLargeError", m.py().get_type::<TooLargeError>())?;
     m.add_function(wrap_pyfunction!(pack, m)?)?;
     m.add_function(wrap_pyfunction!(unpack, m)?)?;

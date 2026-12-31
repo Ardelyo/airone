@@ -27,6 +27,16 @@ pub fn get(data: &mut &[u8]) -> Result<u64> {
     damaged("invalid number")
 }
 
+/// Writes a number that may be negative: 0, -1, 1, -2, ... become 0, 1, 2, 3, ...
+pub fn put_signed(out: &mut Vec<u8>, value: i64) {
+    put(out, (value << 1 ^ value >> 63) as u64);
+}
+
+pub fn get_signed(data: &mut &[u8]) -> Result<i64> {
+    let value = get(data)?;
+    Ok((value >> 1) as i64 ^ -((value & 1) as i64))
+}
+
 /// Like `get`, for lengths of things that are held in memory.
 pub fn get_len(data: &mut &[u8]) -> Result<usize> {
     match usize::try_from(get(data)?) {
@@ -53,6 +63,16 @@ fn numbers_come_back_and_long_forms_are_rejected() {
         assert_eq!(get(&mut &data[..]).unwrap(), value);
         assert!(get(&mut &data[..data.len() - 1]).is_err());
     }
+    for value in [0, 1, -1, 63, -64, i64::MAX, i64::MIN] {
+        let mut data = Vec::new();
+        put_signed(&mut data, value);
+        assert_eq!(get_signed(&mut &data[..]).unwrap(), value);
+    }
+    let mut data = Vec::new();
+    [0, -1, 1, -2]
+        .iter()
+        .for_each(|&v| put_signed(&mut data, v));
+    assert_eq!(data, [0, 1, 2, 3]);
     for bad in [&[0x80, 0][..], &[0xff; 10], &[0xff; 11], &[]] {
         assert!(get(&mut &bad[..]).is_err());
     }

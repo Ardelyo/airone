@@ -14,8 +14,17 @@ const FORMAT_VERSION: u8 = 1;
 const DEFLATE_RECIPE: u8 = 1;
 const JPEG_RECIPE: u8 = 1;
 
+/// What the groups of a file need besides the file itself.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    File = 0,
+    /// Only holds the changes to an older version, the base file.
+    Patch = 1,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Header {
+    pub kind: Kind,
     pub original_size: u64,
     /// Upper bound for the content of any group.
     pub max_content: u32,
@@ -26,6 +35,7 @@ impl Header {
         let mut b = [0; HEADER_LEN];
         b[..4].copy_from_slice(MAGIC);
         b[4] = FORMAT_VERSION;
+        b[5] = self.kind as u8;
         b[8..16].copy_from_slice(&self.original_size.to_le_bytes());
         b[16..20].copy_from_slice(&self.max_content.to_le_bytes());
         b[20] = DEFLATE_RECIPE;
@@ -45,16 +55,22 @@ impl Header {
             return damaged("wrong checksum in the header");
         }
         // From here on the header is intact, so a surprise means a newer format
-        if b[4] != FORMAT_VERSION
-            || b[5] != 0
-            || b[6..8] != [0; 2]
-            || b[20] != DEFLATE_RECIPE
-            || b[21] != JPEG_RECIPE
-            || b[22..24] != [0; 2]
-        {
+        let kind = match b[5] {
+            0 => Some(Kind::File),
+            1 => Some(Kind::Patch),
+            _ => None,
+        };
+        let Some(kind) = kind.filter(|_| {
+            b[4] == FORMAT_VERSION
+                && b[6..8] == [0; 2]
+                && b[20] == DEFLATE_RECIPE
+                && b[21] == JPEG_RECIPE
+                && b[22..24] == [0; 2]
+        }) else {
             return damaged("it was made by a newer version of AirOne");
-        }
+        };
         let header = Self {
+            kind,
             original_size: u64_at(&b, 8),
             max_content: u32_at(&b, 16),
         };
@@ -70,6 +86,12 @@ pub enum BlockKind {
     Lane(u8),
     Recipe,
     Footer,
+    /// Names the base file of a patch and the parts of it that are used.
+    Base,
+    /// A whole group of a patch. See `patch_group`.
+    PatchGroup,
+    /// Not known to this version, and not needed to restore the file.
+    Skippable(u8),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +132,9 @@ impl Block {
         }
         let len = self.original_len as usize;
         match zstd::bulk::decompress(&self.data, len) {
-            Ok(data) if data.len() == len && is_plain_frame(&self.data, len) => Ok(data),
+            Ok(data) if data.len() == len && is_plain_frame(&self.data, len, limits::BLOCK) => {
+                Ok(data)
+            }
             _ => damaged("a block cannot be decompressed"),
         }
     }
@@ -125,6 +149,9 @@ impl Block {
             BlockKind::Lane(lane) => (1, lane),
             BlockKind::Recipe => (2, 0),
             BlockKind::Footer => (3, 0),
+            BlockKind::Base => (4, 0),
+            BlockKind::PatchGroup => (5, 0),
+            BlockKind::Skippable(kind) => (kind, 0),
         };
         b[2] = self.codec as u8;
         b[4..8].copy_from_slice(&self.original_len.to_le_bytes());
@@ -142,25 +169,30 @@ impl Block {
             (1, lane @ 0..=7) => BlockKind::Lane(lane),
             (2, 0) => BlockKind::Recipe,
             (3, 0) => BlockKind::Footer,
+            (4, 0) => BlockKind::Base,
+            (5, 0) => BlockKind::PatchGroup,
+            (kind @ 128.., _) => BlockKind::Skippable(kind),
             _ => return damaged("unknown block"),
         };
         let codec = match b[2] {
             0 => Codec::Stored,
+            _ if matches!(kind, BlockKind::Skippable(_)) => Codec::Stored,
             1 if kind != BlockKind::Footer => Codec::Zstd,
             _ => return damaged("unknown codec"),
         };
         let original_len = u32_at(&b, 4);
         let stored_len = u32_at(&b, 8);
-        let lengths_fit = match codec {
-            Codec::Stored => stored_len == original_len,
-            Codec::Zstd => stored_len < original_len,
+        let (original, stored) = (original_len as usize, stored_len as usize);
+        let lengths_fit = match (kind, codec) {
+            (BlockKind::Skippable(_), _) => stored <= limits::SKIPPABLE,
+            (BlockKind::PatchGroup, _) => {
+                (1..=limits::PATCH_GROUP).contains(&original)
+                    && stored <= original + limits::PATCH_HEAD
+            }
+            (_, Codec::Stored) => (1..=limits::BLOCK).contains(&original) && stored == original,
+            (_, Codec::Zstd) => (1..=limits::BLOCK).contains(&original) && stored < original,
         };
-        if original_len == 0
-            || original_len as usize > limits::BLOCK
-            || !lengths_fit
-            || b[3] != 0
-            || b[12..16] != [0; 4]
-        {
+        if !lengths_fit || b[3] != 0 || b[12..16] != [0; 4] {
             return damaged("invalid block header");
         }
         let mut data = vec![0; stored_len as usize];
@@ -179,7 +211,7 @@ impl Block {
 
 /// Whether `data` is exactly one zstd frame for `len` bytes, with a window that every
 /// decoder accepts. The library also takes several frames and frames to skip.
-fn is_plain_frame(data: &[u8], len: usize) -> bool {
+pub fn is_plain_frame(data: &[u8], len: usize, max_window: usize) -> bool {
     let &[0x28, 0xb5, 0x2f, 0xfd, descriptor, next, ..] = data else {
         return false;
     };
@@ -190,7 +222,10 @@ fn is_plain_frame(data: &[u8], len: usize) -> bool {
         let base = 1usize << (10 + (next >> 3));
         base + base / 8 * usize::from(next & 7)
     };
-    window <= limits::BLOCK && zstd::zstd_safe::find_frame_compressed_size(data) == Ok(data.len())
+    let names_dictionary = descriptor & 3 != 0;
+    window <= max_window
+        && !names_dictionary
+        && zstd::zstd_safe::find_frame_compressed_size(data) == Ok(data.len())
 }
 
 /// Where a group is, for programs that jump to a position.

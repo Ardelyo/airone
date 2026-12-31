@@ -30,10 +30,10 @@ impl Group {
         for (block, data) in blocks.iter().zip(decompressed) {
             match block.kind {
                 BlockKind::Lane(lane) => lanes[usize::from(lane)].append(&mut data?),
-                _ => recipe = data?,
+                _ => recipe = data?, // `next_group` lets no other kind through
             }
         }
-        let ops = recipe::parse(&recipe, std::array::from_fn(|i| lanes[i].len()))?;
+        let ops = recipe::parse(&recipe, std::array::from_fn(|i| lanes[i].len()), None)?;
         Ok(Self { lanes, ops })
     }
 }
@@ -50,7 +50,8 @@ struct LongStream {
 }
 
 impl Rebuilder {
-    /// Returns the output of every operation. Stops soon after the first failure.
+    /// Returns the output of every operation; nothing for a COPY, because its bytes
+    /// are not in the group. Stops soon after the first failure.
     pub fn rebuild<'a>(
         &mut self,
         pool: &rayon::ThreadPool,
@@ -122,6 +123,7 @@ fn take<'a>(unused: &mut Unused<'a>, lane: u8, len: usize) -> &'a [u8] {
 
 /// An operation with the data it works on.
 enum Task<'a> {
+    Copy,
     Raw(&'a [u8]),
     Deflate(DeflateTask<'a>),
     Png {
@@ -152,6 +154,7 @@ enum TaskContent<'a> {
 fn assign<'a>(ops: &'a [Op], unused: &mut Unused<'a>) -> Vec<Task<'a>> {
     ops.iter()
         .map(|op| match op {
+            Op::Copy { .. } => Task::Copy,
             Op::Raw { lane, len } => Task::Raw(take(unused, *lane, *len)),
             Op::Deflate(d) => Task::Deflate(assign_deflate(d, unused)),
             Op::Png {
@@ -191,6 +194,7 @@ fn assign_deflate<'a>(d: &'a Deflate, unused: &mut Unused<'a>) -> DeflateTask<'a
 impl<'a> Task<'a> {
     fn run(&self) -> Result<Cow<'a, [u8]>> {
         match self {
+            Task::Copy => Ok(Cow::Borrowed(&[])),
             Task::Raw(data) => Ok(Cow::Borrowed(data)),
             Task::Deflate(stream) => Ok(Cow::Owned(stream.run()?)),
             Task::Png {

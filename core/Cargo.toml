@@ -20,6 +20,7 @@ adler2 = "2"
 crc32fast = "1"
 flate2 = "1"
 lepton_jpeg = { path = "vendor/lepton_jpeg" }
+miniz_oxide = { version = "0.9", features = ["block-boundary"] }
 preflate-rs = { path = "vendor/preflate-rs" }
 pyo3 = { version = "0.30", features = ["abi3-py39"], optional = true }
 rayon = "1"

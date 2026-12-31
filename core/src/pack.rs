@@ -9,7 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     Error, Result, catch_panic,
-    container::{Block, BlockKind, GroupEntry, HEADER_LEN, Header, write_footer},
+    container::{Block, BlockKind, GroupEntry, HEADER_LEN, Header, Kind, write_footer},
     emit, limits,
     plan::{self, BUFFER, LongStream},
     rebuild::{Group, Rebuilder, thread_pool},
@@ -179,6 +179,7 @@ impl Output<'_> {
     fn release(&mut self, max_content: usize) -> Result<()> {
         if let Some(held) = self.held.take() {
             let header = Header {
+                kind: Kind::File,
                 original_size: self.original_size,
                 max_content: max_content as u32,
             };
@@ -259,7 +260,7 @@ impl Writer<'_> {
         let lens = std::array::from_fn(|i| group.lanes[i].len());
         if content > limits::CONTENT
             || recipe.len() > limits::BLOCK
-            || recipe::parse(&recipe, lens).is_err()
+            || recipe::parse(&recipe, lens, None).is_err()
         {
             return Ok(Err(Rejected::TooLarge));
         }
@@ -287,7 +288,7 @@ impl Writer<'_> {
             .iter()
             .enumerate()
         {
-            let (expected, after) = rest.split_at(written.ops[i].output_len());
+            let (expected, after) = rest.split_at(written.ops[i].output_len() as usize);
             rest = after;
             if !matches!(output, Ok(data) if data[..] == *expected) {
                 wrong.push(i);

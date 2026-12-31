@@ -135,7 +135,7 @@ Angka di dalam patch diperiksa sebelum bekerja. Kerja membuka DEFLATE dihitung s
 | Segmen dalam satu patch | 65.536 |
 | Kedalaman segmen | 4 |
 | Isi semua aliran induk dari satu segmen, bersama | 64 MiB |
-| **Kerja** membaca file dasar untuk seluruh patch | 128 × file dasar + 256 MiB |
+| **Kerja** membaca file dasar untuk seluruh patch | 64 × file dasar + 256 MiB (semula 128 ×; dengan 128, file dasar 10 MB buatan khusus butuh 5,4 detik, di atas target 5 detik) |
 | Panjang semua SALIN bersama | 16 × file dasar |
 | Jumlah SALIN di seluruh patch | file dasar ÷ 16 + 262.144 |
 | Isi satu grup, "Built bytes", dan perintah per grup | seperti sekarang |
@@ -146,7 +146,7 @@ Angka di dalam patch diperiksa sebelum bekerja. Kerja membuka DEFLATE dihitung s
 - 1 per byte isi aliran dari posisi terakhir sampai akhir segmen, termasuk yang dilewati;
 - 1.024 per blok DEFLATE yang dimulai dan per potongan `IDAT`.
 
-Aliran dilanjutkan kalau segmen sebelumnya memakai jalan yang sama dan berakhir di atau sebelum posisi awal segmen ini. Kalau tidak, aliran dihitung lagi dari depan. Isi induk dihitung penuh setiap kali jalan induknya berbeda dari segmen sebelumnya. Pembaca boleh bekerja lebih sedikit, tetapi memakai angka ini.
+Aliran dilanjutkan kalau segmen sebelumnya memakai jalan yang sama dan berakhir di atau sebelum posisi awal segmen ini. Kalau tidak, aliran dihitung lagi dari depan. Isi induk dihitung penuh mulai dari tingkat pertama yang berbeda. Segmen mentah tidak memutus aliran, dan segmen yang tidak dipakai jendela mana pun tidak dihitung. Pembaca boleh bekerja lebih sedikit, tetapi memakai angka ini.
 
 Biaya per blok ada karena blok DEFLATE kosong memakan waktu tanpa menghasilkan byte. Tanpa biaya itu, patch sekitar 200 byte bisa membuat pembaca bekerja berhari-hari.
 

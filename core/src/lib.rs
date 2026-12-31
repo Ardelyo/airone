@@ -3,10 +3,12 @@
 
 #![deny(unsafe_code)]
 
+mod base;
 mod container;
 mod emit;
 mod jpeg;
 mod pack;
+mod patch_group;
 mod plan;
 #[cfg(feature = "python")]
 mod python;
@@ -14,19 +16,25 @@ mod rebuild;
 mod recipe;
 mod scan;
 mod unpack;
+mod unpack_patch;
 mod unwrap;
 mod varint;
 
 use std::{fmt, io};
 
+pub use base::{Base, BaseId};
 pub use pack::{Mode, Summary, pack};
 pub use scan::is_supported;
-pub use unpack::{Info, info, unpack};
+pub use unpack::{Info, base_id, info, unpack};
+pub use unpack_patch::unpack_patch;
 
 /// Internals for tests that build damaged files on purpose. Not a stable interface.
 #[doc(hidden)]
 pub mod testing {
-    pub use crate::container::{Block, BlockKind, Codec, GroupEntry, Header, write_footer};
+    pub use crate::base::{Segment, Step, Windows, encode_segments, parse_segments};
+    pub use crate::container::{Block, BlockKind, Codec, GroupEntry, Header, Kind, write_footer};
+    pub use crate::patch_group::{PatchHead, encode_group};
+    pub use crate::rebuild::Group;
     pub use crate::recipe::{Content, Deflate, Op, Part, encode};
 }
 
@@ -55,6 +63,38 @@ pub mod limits {
     pub const JPEG_PIXELS: u64 = 512;
     /// Blocks times scans of a progressive JPEG, per byte.
     pub const JPEG_WORK: u64 = 96;
+
+    /// Blocks that a reader skips, with their headers.
+    pub const SKIPPABLE: usize = 1 << 16;
+    /// Content and recipe of a patch group.
+    pub const PATCH_GROUP: usize = CONTENT + BLOCK;
+    /// Bytes that a patch group may be longer than its content and recipe.
+    pub const PATCH_HEAD: usize = 128;
+    /// zstd window of a patch group.
+    pub const PATCH_FRAME: usize = 128 * MIB;
+    /// Parts of the base file that one group sees.
+    pub const WINDOW: usize = 64 * MIB;
+    pub const SEGMENTS: usize = 1 << 16;
+    /// Content of all streams around the one that a segment is in.
+    pub const PARENTS: usize = 64 * MIB;
+
+    /// Work for reading a base file of `size` bytes. The units are bytes.
+    pub fn base_work(size: u64) -> u64 {
+        size.saturating_mul(64).saturating_add(256 * MIB as u64)
+    }
+
+    /// Work for every DEFLATE block and every IDAT chunk. Empty ones take time, too.
+    pub const WORK_PER_BLOCK: u64 = 1024;
+
+    /// Bytes that all COPY operations of a patch may take from its base file.
+    pub fn copied_bytes(size: u64) -> u64 {
+        size.saturating_mul(16)
+    }
+
+    /// COPY operations in a patch.
+    pub fn copies(size: u64) -> u64 {
+        size / 16 + OPERATIONS as u64
+    }
 }
 
 #[derive(Debug)]
@@ -66,6 +106,10 @@ pub enum Error {
     TooLarge {
         original_size: u64,
     },
+    /// The file is a patch and can only be restored with this base file.
+    NeedsBase(BaseId),
+    /// The file is a patch for another base file, namely this one.
+    WrongBase(BaseId),
     /// The source did not have the announced size.
     SourceChanged,
     /// A bug in this library: data it wrote could not be read back.
@@ -82,6 +126,14 @@ impl fmt::Display for Error {
             Error::TooLarge { original_size } => write!(
                 f,
                 "The original file has {original_size} bytes, more than allowed"
+            ),
+            Error::NeedsBase(id) => write!(
+                f,
+                "This .air file only holds changes. It needs the older version with {id}"
+            ),
+            Error::WrongBase(id) => write!(
+                f,
+                "This is not the older version that the .air file was made from. It needs the one with {id}"
             ),
             Error::SourceChanged => f.write_str("The file changed while it was being read"),
             Error::Internal(what) => write!(f, "Internal error, nothing was written: {what}"),

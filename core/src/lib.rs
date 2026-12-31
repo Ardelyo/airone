@@ -18,6 +18,7 @@ mod python;
 mod rebuild;
 mod recipe;
 mod scan;
+mod similar;
 mod unpack;
 mod unpack_patch;
 mod unwrap;
@@ -53,8 +54,8 @@ pub mod limits {
     pub const BUILT: usize = 64 * MIB;
     /// DEFLATE, PNG and JPEG operations in a group.
     pub const STREAMS: usize = 1 << 16;
-    /// All operations in a group. `STREAMS` streams never need more: every list of
-    /// operations has at most one copy more than it has streams.
+    /// All operations in a group. `STREAMS` streams never need more without ADD: every
+    /// list of operations has at most one copy more than it has streams.
     pub const OPERATIONS: usize = 1 << 18;
     pub const DEPTH: usize = 4;
     pub const JPEG_MEMORY: u64 = 192 * MIB as u64;

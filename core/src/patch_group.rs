@@ -11,7 +11,7 @@ use crate::{
     container::{Block, BlockKind, Codec, is_plain_frame},
     damaged, limits,
     rebuild::Group,
-    recipe::{self, LANES},
+    recipe::{self, Content, Deflate, LANES, Op, Reference},
     varint::{get_len, put},
 };
 
@@ -68,13 +68,41 @@ impl PatchHead {
             _ => return damaged("a group cannot be decompressed"),
         };
         let mut rest = &plain[..];
-        let lanes = self.lane_lens.map(|len| {
+        let mut lanes = self.lane_lens.map(|len| {
             let (lane, after) = rest.split_at(len);
             rest = after;
             lane.to_vec()
         });
-        let ops = recipe::parse(rest, self.lane_lens, Some(base_len))?;
+        let reference = Reference {
+            base: base_len,
+            window: window.len(),
+        };
+        let ops = recipe::parse(rest, self.lane_lens, Some(reference))?;
+        add_window(&ops, &mut lanes, &mut [0; LANES], window);
         Ok(Group { lanes, ops })
+    }
+}
+
+/// Carries out the ADD operations in the lanes, so that they hold the content itself.
+fn add_window(ops: &[Op], lanes: &mut [Vec<u8>; LANES], done: &mut [usize; LANES], window: &[u8]) {
+    let stream = |d: &Deflate, lanes: &mut _, done: &mut [usize; LANES]| match &d.content {
+        Content::Lane(lane) => done[usize::from(*lane)] += d.content_len,
+        Content::Nested(ops) => add_window(ops, lanes, done, window),
+    };
+    for op in ops {
+        match op {
+            Op::Raw { lane, len } => done[usize::from(*lane)] += len,
+            Op::Add { lane, from, len } => {
+                let lane = usize::from(*lane);
+                let data = &mut lanes[lane][done[lane]..][..*len];
+                for (byte, old) in data.iter_mut().zip(&window[*from..]) {
+                    *byte = byte.wrapping_add(*old);
+                }
+                done[lane] += len;
+            }
+            Op::Deflate(d) | Op::Png { stream: d, .. } => stream(d, lanes, done),
+            Op::Jpeg { .. } | Op::Copy { .. } => {}
+        }
     }
 }
 

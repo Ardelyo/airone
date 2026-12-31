@@ -205,6 +205,8 @@ Beberapa XLSX lebih besar daripada zstd biasa. **Penjaga ukuran:** kalau file pa
 
 Metode ala bsdiff ("tambahkan selisih kecil ke byte lama", perintah 6) menghemat 18–43% lagi pada tiga dokumen besar dan 48–49% pada dua file kode. Kelima file itu memang dipilih karena tampak menguntungkan; pada file kecil hasilnya seimbang. Rencana kerja mengukurnya di dalam patch sungguhan **sebelum** format dibekukan. Dipakai kalau median penghematan ≥ 10% pada sepuluh file besar lain dan total pasangan segar tidak memburuk. Kalau tidak, nomor 6 tetap dipesan.
 
+**Hasil: dipakai.** Median penghematan 17% pada sepuluh file itu, dan total pasangan segar turun 5% tanpa satu pun patch yang membesar.
+
 ## Pengujian
 
 - Pustaka DEFLATE kita dan `zlib` Python harus sepakat pada kumpulan aliran sah dan cacat.

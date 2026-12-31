@@ -154,6 +154,32 @@ Untuk situs web yang mengirim versi baru dari alamat yang sama, kamus kompresi H
 
 **Pelajaran dari pendahulu.** Fedora 40 berhenti memakai Delta RPM: tersedia hanya untuk 25 dari 42 pembaruan pada satu catatan, hematnya rata-rata 8%, dan kegagalan membangun ulang malah membuang kuota. SDCH dicabut dari Chrome karena tidak terstandar dan tidak terurus, walau hematnya nyata. Dropbox menghentikan Lepton setelah laporan celah macet. Kesimpulan kami: risiko terbesarnya bukan rasio kompresi, melainkan versi lama yang tidak ada di penerima, pembuka yang tidak terpasang, dan perawatan jangka panjang.
 
+### Hasil kode jadi
+
+Dua hal berubah dari prototipe di atas:
+
+- **Byte file lama yang masih terkompres ikut dicari.** PowerPoint 14988256 di atas turun dari 4,2 MB ke 20 KB.
+- **Perintah ADD** menyimpan selisih kecil terhadap byte lama, seperti bsdiff. Syaratnya ditetapkan sebelum diukur: median hemat ≥ 10% pada sepuluh file besar yang belum pernah dipakai di laporan ini, dan total pasangan segar tidak membesar. Hasilnya median 17% (2–56%). Pada 80 pasangan segar totalnya turun 5%, dari 17,7 ke 16,8 MB, dan tidak satu pun patch membesar. Untuk separuh pasangan tidak ada bedanya.
+
+Terhadap T-saur, pada 33 pasang Office yang sama: lebih kecil di 29 pasang, dan totalnya 1,5 MB lawan 1,9 MB.
+
+| Diukur dengan kode jadi, level 9 | Pasang | Median dari file baru |
+|---|---:|---:|
+| Word dan ODT | 13 | 14,8% |
+| Excel | 12 | 12,7% |
+| PowerPoint | 8 | 0,8% |
+| PDF | 10 | 16,6% |
+| ZIP | 4 | 0,2% |
+| Wheel dan sdist Python | 12 | 2,6% |
+| npm | 12 | 5,1% |
+| NuGet | 3 | 47% |
+| Crate Rust | 6 | 94% |
+
+- Dokumen 3GPP di atas menjadi 49 KB (22.261) dan 92 KB (33.501).
+- Arsip `opencv-python` 96 MB (`.tar.gz`) menjadi 1,6 MB. Membuatnya butuh 71 detik dan 1,3 GB memori, membukanya 19 detik dan 0,8 GB.
+- Memori pada 80 pasangan segar: paling banyak 0,7 GB untuk membuat dan 0,3 GB untuk membuka.
+- **File utuh:** kalau zstd biasa mendekati ukuran AIR2, AirOne juga mencoba cara lamanya dan menyimpan yang terkecil. Dari 190 file korpus tahap 1, tidak ada lagi yang lebih besar daripada versi sebelum AIR2 (sebelumnya tujuh, sampai 2%). Mengompres jadi sekitar 15% lebih lama.
+
 ## Belum diuji
 
 - **Seberapa sering penerima masih punya versi lama yang belum berubah.** Ini angka terpenting, dan hanya pemakaian nyata yang bisa menjawabnya.
@@ -164,7 +190,7 @@ Untuk situs web yang mengirim versi baru dari alamat yang sama, kamus kompresi H
 
 ## Data
 
-Di [data/stage2](data/stage2): `finished_patches.tsv` (144 patch jadi), `fresh_sources.tsv` (alamat 80 pasangan segar), `pairs.tsv` (korpus beserta alamat sumber), `distances.tsv` (versi yang lebih tua), `engine_pairs.csv` (46 pasang), `other_files.tsv`, `tsaur.tsv` (perbandingan dengan T-saur), dan `transfer_times.txt`.
+Di [data/stage2](data/stage2): `finished_patches.tsv` (144 patch jadi), `fresh_sources.tsv` (alamat 80 pasangan segar), `pairs.tsv` (korpus beserta alamat sumber), `distances.tsv` (versi yang lebih tua), `engine_pairs.csv` (46 pasang), `other_files.tsv`, `tsaur.tsv` (perbandingan dengan T-saur), `product_patches.tsv` (kode jadi, tanpa dan dengan ADD), `add_operation.tsv` (sepuluh file besar untuk ADD), `whole_files.tsv` (penjaga ukuran file utuh), dan `transfer_times.txt`.
 
 Kode prototipenya ada di [patch-prototype](patch-prototype).
 

@@ -130,6 +130,11 @@ of the previous COPY in this group (at first from 0) to the first byte in the ba
 varint: length, at least 1. Copies these bytes of the base file. They may be as many as
 the base file has; they do not count as built bytes.
 
+**6: ADD.** Only in patches. `u8 lane` (0–5), zigzag varint: distance from the end of the
+previous ADD in this group (at first from 0) to the first byte in the window of the
+group. varint: length, at least 1. Every byte is the sum, modulo 256, of the next byte of
+the lane and the next byte of the window. All of them must be inside the window.
+
 A zigzag varint holds a number that may be negative: *n* ≥ 0 is stored as 2*n*, and
 *n* < 0 as −2*n* − 1.
 
@@ -139,7 +144,8 @@ A stream whose content does not fit in one group is split at DEFLATE block
 boundaries. Each part is the only operation of its group. Parts 2 and 3 continue
 the stream of the group directly before them and use its state: the last 32 KiB of
 content, the match-finder state, and pending bits. Part 1 and 2 never carry an
-Adler-32; in part 3 it covers the whole content. A stream may end after part 1
+Adler-32; in part 3 it covers the whole content. The content of a part is only nested in
+patches, and then all its operations are RAW or ADD. A stream may end after part 1
 or 2; the rest of the original then follows in other groups.
 
 ## Patches
@@ -212,8 +218,8 @@ The numbers are not compressed. The original length in the block header is the l
 the lanes and the recipe together, at most 36 MiB. The stored length includes the numbers
 and is at most 128 more than the original length.
 
-The *window* of a group is the content of its segments, joined. The zstd frame uses it as
-a raw prefix: matches may refer to it as if it came directly before the group. The frame
+The *window* of a group is the content of its segments, joined. ADD operations refer to
+it, and the zstd frame uses it as a raw prefix: matches may refer to it as if it came directly before the group. The frame
 names no dictionary, and its own window has at most 128 MiB. Neither the first segment
 nor the end (first segment plus number) ever moves back from one group to the next.
 

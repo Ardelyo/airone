@@ -176,28 +176,28 @@ airone.exceptions.StoredWholeWarning(AirOneWarning)
 
 ### Task 7: Putuskan perintah 6 (selisih kecil)
 
-- [ ] Buat di cabang kerja lokal: `Op::Add { lane, from, len }`, keluaran = byte jalur + byte jendela mulai `from`, modulo 256; `from` = selisih zigzag dari akhir ADD sebelumnya di grup; boleh bersarang
-- [ ] Ukur di dalam patch jadi: lima dokumen > 3 MB dan lima XLSX dari `pairs.tsv` yang **bukan** kelima file di laporan, lalu 80 pasangan segar
-- [ ] Pakai kalau median penghematan ≥ 10% pada kesepuluh file itu **dan** total pasangan segar tidak lebih besar. Kalau dipakai: tulis di `docs/format/air2.md` dengan batasnya, dan tambah tes bolak-balik serta tes batas. Kalau tidak: buang kodenya dan tulis nomor 6 sebagai dipesan
-- [ ] Catat angkanya di `stage2.md`; commit
+- [x] Buat di cabang kerja lokal: `Op::Add { lane, from, len }`, keluaran = byte jalur + byte jendela mulai `from`, modulo 256; `from` = selisih zigzag dari akhir ADD sebelumnya di grup; boleh bersarang
+- [x] Ukur di dalam patch jadi: lima dokumen > 3 MB dan lima XLSX dari `pairs.tsv` yang **bukan** kelima file di laporan, lalu 80 pasangan segar
+- [x] Pakai kalau median penghematan ≥ 10% pada kesepuluh file itu **dan** total pasangan segar tidak lebih besar. Kalau dipakai: tulis di `docs/format/air2.md` dengan batasnya, dan tambah tes bolak-balik serta tes batas. Kalau tidak: buang kodenya dan tulis nomor 6 sebagai dipesan
+- [x] Catat angkanya di `stage2.md`; commit
 
 ### Task 8: Patch rusak dan jahat, lalu bekukan format
 
 **Files:** Modify `core/tests/{damaged,memory,golden}.rs`
 
-- [ ] Tes: balik setiap bit patch kecil dan potong di setiap posisi → selalu kesalahan
-- [ ] Tes: 20.000 mutasi pada blok dasar, bagian depan grup, dan resep dengan sidik jari dibetulkan → tidak ada panic keluar, tidak ada hasil salah yang diterima, tiap kasus ≤ 5 detik
-- [ ] Tes: 262.144 SALIN penuh atas file dasar 10 MB ditolak
-- [ ] Tes memori membuka: jendela penuh tanpa JPEG ≤ 512 MiB; jendela penuh + induk 64 MiB + JPEG 512 MiB ≤ 1 GiB. Memori membuat, dua file 40 MB, `standard`: ≤ 1,5 GiB
-- [ ] Simpan file acuan patch dan file dasarnya di `core/tests/golden/`; commit
+- [x] Tes: balik setiap bit patch kecil dan potong di setiap posisi → selalu kesalahan
+- [x] Tes: 20.000 mutasi pada blok dasar, bagian depan grup, dan resep dengan sidik jari dibetulkan → tidak ada panic keluar, tidak ada hasil salah yang diterima, tiap kasus ≤ 5 detik
+- [x] Tes: 262.144 SALIN penuh atas file dasar 10 MB ditolak
+- [x] Tes memori membuka: jendela penuh tanpa JPEG ≤ 512 MiB; jendela penuh + induk 64 MiB + JPEG 512 MiB ≤ 1 GiB. Memori membuat, dua file 40 MB, `standard`: ≤ 1,5 GiB
+- [x] Simpan file acuan patch dan file dasarnya di `core/tests/golden/`; commit
 
 ### Task 9: File utuh tidak lebih besar dari zstd
 
 **Files:** Modify `airone/orchestrator/orchestrator.py`; Test `tests/test_air2.py`
 
-- [ ] Tes: XLSX sintetis yang lebih kecil dengan zstd biasa → hasil `compress_file` ≤ hasil jalur lama; file > 64 MiB tidak dicoba dua kali
-- [ ] Implementasi penjaga: file ≤ 64 MiB dan zstd-3 < 70%
-- [ ] Ukur korpus 190 file: semuanya identik, tidak ada yang lebih besar dari sebelumnya; commit
+- [x] Tes: XLSX sintetis yang lebih kecil dengan zstd biasa → hasil `compress_file` ≤ hasil jalur lama; file > 64 MiB tidak dicoba dua kali
+- [x] Implementasi penjaga: file ≤ 64 MiB dan zstd-3 < 70%
+- [x] Ukur korpus 190 file: semuanya identik, tidak ada yang lebih besar dari sebelumnya; commit
 
 ### Task 10: CI, dokumentasi, tinjauan
 

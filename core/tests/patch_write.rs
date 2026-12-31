@@ -5,31 +5,6 @@ mod common;
 use airone_core::{Mode, info, limits, pack_patch};
 use common::*;
 
-fn try_diff(base: &[u8], new: &[u8], mode: Mode) -> Option<Vec<u8>> {
-    let mut patch = Vec::new();
-    let mut last = 0;
-    let summary = pack_patch(base, new, &mut patch, mode, &mut |done| {
-        assert!(last <= done);
-        last = done;
-        Ok(())
-    })
-    .unwrap();
-    match summary {
-        None => {
-            assert!(patch.is_empty());
-            None
-        }
-        Some(summary) => {
-            assert_eq!(summary.original_size, new.len() as u64);
-            assert_eq!(summary.packed_size, patch.len() as u64);
-            assert_eq!(last, new.len() as u64);
-            info(&mut &patch[..]).unwrap();
-            assert!(try_apply(&patch, base).unwrap() == new);
-            Some(patch)
-        }
-    }
-}
-
 /// The size of the patch, after a round trip.
 fn diff(base: &[u8], new: &[u8]) -> usize {
     try_diff(base, new, Mode::Standard).unwrap().len()
@@ -158,6 +133,26 @@ fn stored_and_compressed_members_match() {
         let size = diff(old, new);
         assert!(size * 100 < new.len(), "{size} of {}", new.len());
     }
+}
+
+/// Tables and programs often change in many small places. Without ADD, every one of
+/// them costs a new match.
+#[test]
+fn many_small_changes() {
+    let mut random = Random(20);
+    let old = random.bytes(400_000);
+    let mut new = old.clone();
+    for byte in new.iter_mut().step_by(40) {
+        *byte = byte.wrapping_add(1);
+    }
+    let long: Vec<u8> = [&new[..], &random.bytes(100)].concat();
+    let sizes = [
+        diff(&old, &new),
+        diff(&zip(&[("a", &old)]), &zip(&[("a", &new)])),
+        diff(&gzip(&old.repeat(100)), &gzip(&long.repeat(100))),
+    ];
+    // At least 3 bytes per change otherwise
+    assert!(sizes.iter().all(|&size| size < 15_000), "{sizes:?}");
 }
 
 #[test]

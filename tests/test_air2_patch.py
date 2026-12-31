@@ -62,11 +62,27 @@ def test_windows_agree():
         for first, end in ranges:
             # Just what the window contains, so a wrong window means a wrong result
             content = reference.window(base, segments[first:end]) or b"x"
-            groups.append(((first, end), content, [len(content), (3, 9), (0, 5)]))
+            operations = [len(content), (3, 9), (0, 5)]
+            if len(content) > 60:
+                content = content[:-60] + bytes(rng.choices(range(4), k=60))
+                operations = [("add", 20, 30), len(content) - 60, ("add", 7, 30), *operations[1:]]
+            groups.append(((first, end), content, operations))
         expected, patch = reference.write_patch(base, segments, groups)
         assert unpack(patch, base) == expected
         assert reference.read_patch(patch, base) == expected
         assert core.info(io.BytesIO(patch))["original_size"] == len(expected)
+
+
+def test_the_reference_reads_what_the_core_writes():
+    rng = random.Random(3)
+    old = bytes(rng.choices(range(256), k=50_000))
+    new = bytearray(old[2000:])
+    for at in range(0, len(new), 45):
+        new[at] = (new[at] + 1) % 256
+    out = io.BytesIO()
+    size = core.pack_patch(old, bytes(new), out)
+    assert size == len(out.getvalue()) < 5000
+    assert reference.read_patch(out.getvalue(), old) == new
 
 
 class Bits:

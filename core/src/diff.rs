@@ -106,7 +106,7 @@ pub fn matches(old: &[u8], new: &[u8]) -> Vec<Match> {
 }
 
 /// How many bytes at the start are equal.
-fn common(a: &[u8], b: &[u8]) -> usize {
+pub fn common(a: &[u8], b: &[u8]) -> usize {
     let equal = a
         .as_chunks::<16>()
         .0

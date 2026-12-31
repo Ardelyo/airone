@@ -16,8 +16,9 @@ use crate::{
     patch_group::{PatchHead, encode_group},
     plan::{self, BUFFER, LongStream, Node, NodeKind},
     rebuild::{Group, Rebuilder, thread_pool},
-    recipe::{self, LANES, MEMORY_UNIT, Op},
+    recipe::{self, LANES, MEMORY_UNIT, Op, Reference},
     scan,
+    similar::with_adds,
     unpack_patch::Copies,
     unwrap,
     unwrap::{Item, ItemKind},
@@ -527,22 +528,31 @@ impl<'a> Draft<'a> {
             let window = windows.get(range.clone())?;
             // Without the streams that cannot be written, one after the other
             loop {
-                let (group, piece_of_op) = self.emit(&self.groups[i].pieces);
-                let wrong = if self.fits(&group) {
-                    let block = encode_group(&group, range.clone(), window, mode.level())?;
+                let pieces = &self.groups[i].pieces;
+                let group = self.emit(pieces);
+                let wrong = if self.fits(&group, window) {
+                    let encode =
+                        |group: &Group| encode_group(group, range.clone(), window, mode.level());
+                    let mut block = encode(&group)?;
+                    let other = with_adds(&group, window).filter(|g| self.fits(g, window));
+                    if let Some(other) = other {
+                        let other = encode(&other)?;
+                        if other.data.len() < block.data.len() {
+                            block = other;
+                        }
+                    }
                     let (head, data) = PatchHead::read(&block)?;
                     let written = head.decode(block.codec, data, window, id.size)?;
                     let outputs = rebuilder.try_each(pool, &written);
                     match self.first_wrong(done, &written.ops, &outputs) {
-                        Some(op) => Some(piece_of_op[op]),
+                        Some(at) => pieces.iter().position(|(p, _)| p.range().contains(&at)),
                         None => {
                             output.group(&written, &[block])?;
                             break;
                         }
                     }
                 } else {
-                    let is_stream = |(piece, _): &(Piece, Wanted)| piece.is_stream();
-                    self.groups[i].pieces.iter().position(is_stream)
+                    pieces.iter().position(|(piece, _)| piece.is_stream())
                 };
                 if !wrong.is_some_and(|piece| self.give_up(i, piece)) {
                     return Err(Error::Internal("a group cannot be written".into()));
@@ -557,22 +567,24 @@ impl<'a> Draft<'a> {
         Ok(true)
     }
 
-    /// The first operation that does not give the bytes of the new file from `at` on.
+    /// Where the first operation starts that does not give the bytes of the new file.
+    /// `at` is the start of the group.
     fn first_wrong(
         &self,
         mut at: usize,
         ops: &[Op],
         outputs: &[Result<Cow<[u8]>>],
     ) -> Option<usize> {
-        ops.iter().zip(outputs).position(|(op, output)| {
+        ops.iter().zip(outputs).find_map(|(op, output)| {
             let len = op.output_len() as usize;
             let expected = &self.new[at..at + len];
             at += len;
-            match (op, output) {
-                (Op::Copy { from, .. }, _) => self.base[*from as usize..][..len] != *expected,
-                (_, Ok(data)) => data[..] != *expected,
-                (_, Err(_)) => true,
-            }
+            let is_right = match (op, output) {
+                (Op::Copy { from, .. }, _) => self.base[*from as usize..][..len] == *expected,
+                (_, Ok(data)) => data[..] == *expected,
+                (_, Err(_)) => false,
+            };
+            (!is_right).then_some(at - len)
         })
     }
 
@@ -602,21 +614,23 @@ impl<'a> Draft<'a> {
     }
 
     /// Whether the group is within the limits.
-    fn fits(&self, group: &Group) -> bool {
+    fn fits(&self, group: &Group, window: &[u8]) -> bool {
+        let reference = Reference {
+            base: self.base.len() as u64,
+            window: window.len(),
+        };
         let content: usize = group.lanes.iter().map(Vec::len).sum();
         let recipe = recipe::encode(&group.ops);
         let lens = std::array::from_fn(|i| group.lanes[i].len());
         content <= limits::CONTENT
             && recipe.len() <= limits::BLOCK
-            && recipe::parse(&recipe, lens, Some(self.base.len() as u64)).is_ok()
+            && recipe::parse(&recipe, lens, Some(reference)).is_ok()
     }
 
-    /// Also returns the piece that every operation comes from.
-    fn emit(&self, pieces: &[(Piece, Wanted)]) -> (Group, Vec<usize>) {
+    fn emit(&self, pieces: &[(Piece, Wanted)]) -> Group {
         let mut lanes: [Vec<u8>; LANES] = Default::default();
         let mut ops = Vec::new();
-        let mut piece_of_op = Vec::new();
-        for (i, (piece, _)) in pieces.iter().enumerate() {
+        for (piece, _) in pieces {
             match piece {
                 Piece::Copy(copy) => ops.push(Op::Copy {
                     from: copy.old as u64,
@@ -640,9 +654,8 @@ impl<'a> Draft<'a> {
                     lanes = group.lanes; // it is alone
                 }
             }
-            piece_of_op.resize(ops.len(), i);
         }
-        (Group { lanes, ops }, piece_of_op)
+        Group { lanes, ops }
     }
 }
 

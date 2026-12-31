@@ -179,20 +179,33 @@ def _dictionary(content):
     return zstandard.ZstdCompressionDict(content, dict_type=kind) if content else None
 
 
+def add(a, b):
+    assert len(a) == len(b) > 0
+    return bytes((x + y) % 256 for x, y in zip(a, b))
+
+
 def write_patch(base, segments, groups, use_windows=True):
     """`groups`: ((first, end), new bytes, operations), an operation is a length of new
-    bytes or a (position, length) of the base file. With `use_windows=False` the content
+    bytes, a (position, length) of the base file, or ("add", position, length) for new
+    bytes that are the sum of the window and the next ones in `new bytes`. With `use_windows=False` the content
     does not refer to the windows, but a reader still has to read them."""
     result, index = b"", b""
     parts = base_block(base, segments)
     body = block(4, len(parts), parts)
     for number, ((first, end), content, operations) in enumerate(groups):
         recipe, last, start = b"", 0, len(result)
+        added, view = 0, window(base, segments[first:end]) if use_windows else b""
         rest = content
         for op in operations:
             if isinstance(op, int):
                 recipe += b"\x01\x00" + varint(op)
                 result, rest = result + rest[:op], rest[op:]
+            elif op[0] == "add":
+                _, position, length = op
+                recipe += b"\x06\x00" + zigzag(position - added) + varint(length)
+                added = position + length
+                result += add(rest[:length], view[position:added])
+                rest = rest[length:]
             else:
                 recipe += b"\x05" + zigzag(op[0] - last) + varint(op[1])
                 last = op[0] + op[1]
@@ -201,7 +214,7 @@ def write_patch(base, segments, groups, use_windows=True):
         numbers += bytes(7) + varint(len(recipe))
         compressor = zstandard.ZstdCompressor(
             level=3,
-            dict_data=_dictionary(window(base, segments[first:end]) if use_windows else b""),
+            dict_data=_dictionary(view),
             write_dict_id=False,
         )
         frame = compressor.compress(content + recipe)
@@ -216,7 +229,7 @@ def write_patch(base, segments, groups, use_windows=True):
 
 
 def read_patch(patch, base):
-    """Raises NotImplementedError for operations other than RAW and COPY."""
+    """Raises NotImplementedError for operations other than RAW, COPY and ADD."""
     assert patch[:6] == b"AIR2\x01\x01"
     at, out, segments = 32, b"", None
     while True:
@@ -239,14 +252,15 @@ def read_patch(patch, base):
         lane_lens = [numbers.varint() for _ in range(8)]
         numbers.varint()
         data = stored[numbers.at :]
+        view = window(base, segments[first : first + count])
         if codec:
-            dictionary = _dictionary(window(base, segments[first : first + count]))
+            dictionary = _dictionary(view)
             decompressor = zstandard.ZstdDecompressor(
                 dict_data=dictionary, max_window_size=1 << 27
             )
             data = decompressor.decompress(data)
         assert len(data) == length
-        numbers, last = Numbers(data), 0
+        numbers, last, added = Numbers(data), 0, 0
         lanes = [numbers.take(n) for n in lane_lens]
         while numbers.at < len(data):
             op = numbers.take(1)[0]
@@ -258,5 +272,12 @@ def read_patch(patch, base):
                 start = last + numbers.zigzag()
                 last = start + numbers.varint()
                 out += base[start:last]
+            elif op == 6:
+                lane = numbers.take(1)[0]
+                start = added + numbers.zigzag()
+                n = numbers.varint()
+                added = start + n
+                out += add(lanes[lane][:n], view[start:added])
+                lanes[lane] = lanes[lane][n:]
             else:
                 raise NotImplementedError(f"operation {op}")

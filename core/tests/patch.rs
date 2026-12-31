@@ -394,3 +394,134 @@ fn the_window_of_a_png_is_used() {
     let patch = Patch::new(&old, &new, &segments, &[(0..1, &[(0, &new)], ops)]);
     assert!(try_apply(&patch.write(), &old).unwrap() == new);
 }
+
+fn add(lane: u8, from: usize, len: usize) -> Op {
+    Op::Add { lane, from, len }
+}
+
+/// What an ADD needs in its lane.
+fn minus(new: &[u8], old: &[u8]) -> Vec<u8> {
+    let pairs = new.iter().zip(old);
+    pairs.map(|(new, old)| new.wrapping_sub(*old)).collect()
+}
+
+#[test]
+fn additions_change_the_window() {
+    let base = Random(6).bytes(10_000);
+    let window = [bytes(1000, 500), bytes(4000, 500)];
+    let content = [&base[1000..1500], &base[4000..4500]].concat();
+    let new = Random(7).bytes(1100);
+    let lane_5 = [
+        minus(&new[..200], &content[800..]),
+        minus(&new[300..1100], &content[100..900]),
+    ];
+    let ops = vec![add(5, 800, 200), raw(100), add(5, 100, 800)];
+    let lanes = [(0, &new[200..300]), (5, &lane_5.concat())];
+    let patch = Patch::new(&base, &new, &window, &[(0..2, &lanes, ops)]);
+    assert!(try_apply(&patch.write(), &base).unwrap() == new);
+}
+
+/// Turns the start of the only stream of `group` into an ADD. No other operation uses
+/// its lane.
+fn add_inside(group: &mut Group, window: &[u8], from: usize) -> bool {
+    let stream = group.ops.iter_mut().find_map(|op| match op {
+        Op::Deflate(d) => Some(d),
+        _ => None,
+    });
+    let Some(d) = stream else {
+        return false;
+    };
+    let Content::Lane(lane) = d.content else {
+        panic!("already nested");
+    };
+    let content = std::mem::take(&mut group.lanes[usize::from(lane)]);
+    assert_eq!(content.len(), d.content_len);
+    let len = 1000;
+    group.lanes[usize::from(lane)] = content[len..].to_vec();
+    group.lanes[4] = minus(&content[..len], &window[from..]);
+    let rest = Op::Raw {
+        lane,
+        len: content.len() - len,
+    };
+    d.content = Content::Nested(vec![add(4, from, len), rest]);
+    true
+}
+
+#[test]
+fn additions_inside_streams() {
+    let base = Random(8).text(50_000);
+    for (new, least) in [(gzip(&base[7..]), 1), (gzip(&base.repeat(1200)), 2)] {
+        let (mut patch, mut groups) = convert(&base, &new);
+        let (mut streams, mut entry_point) = (0, 0);
+        for (i, group) in groups.iter_mut().enumerate() {
+            let part = group.ops[0].long_part();
+            if !matches!(part, Some(Part::Middle | Part::Last)) {
+                entry_point = i as u64;
+            }
+            patch.entry_points.push(entry_point);
+            if add_inside(group, &base, 500 + i) {
+                streams += 1;
+                patch.groups[i] = encode_group(group, 0..1, &base, 9).unwrap();
+            }
+        }
+        assert!(streams >= least, "{streams}");
+        assert!(try_apply(&patch.write(), &base).unwrap() == new);
+    }
+}
+
+#[test]
+fn additions_have_rules() {
+    let base = vec![7; 1000];
+    let window = [bytes(100, 300)];
+    let one = |ops: Vec<Op>, len: usize| {
+        let lanes = [(0, &vec![1; len][..])];
+        let mut patch = Patch::new(&base, b"", &window, &[(0..1, &lanes, ops)]);
+        patch.header.original_size = u64::MAX;
+        error(&patch, &base)
+    };
+    let good = one(vec![add(0, 0, 300)], 300);
+    assert!(good.contains("less data than announced"), "{good}");
+    for op in [
+        add(0, 0, 0),
+        add(0, 0, 301),
+        add(0, 300, 1),
+        add(0, usize::MAX, 1),
+    ] {
+        assert!(one(vec![op], 301).contains("outside of the window"));
+    }
+    assert!(one(vec![add(6, 0, 1)], 1).contains("unknown lane"));
+    assert!(one(vec![add(0, 0, 2)], 1).contains("does not match its content"));
+
+    let stream = |part, content| Deflate {
+        adler: false,
+        part,
+        content_len: 5,
+        correction_len: 0,
+        stream_len: 10,
+        content,
+    };
+    let inner = stream(Part::Whole, Content::Lane(0));
+    let inner = Deflate {
+        stream_len: 5,
+        ..inner
+    };
+    let long = stream(Part::First, Content::Nested(vec![Op::Deflate(inner)]));
+    assert!(one(vec![Op::Deflate(long)], 5).contains("streams inside"));
+    let png = Op::Png {
+        zlib_header: [0x78, 0x9c],
+        chunks: vec![16],
+        stream: Deflate {
+            adler: true,
+            ..stream(Part::Whole, Content::Nested(vec![add(0, 0, 5)]))
+        },
+    };
+    assert!(one(vec![png], 5).contains("invalid PNG"));
+
+    // Not in files without a base
+    let plain = Block::compress(BlockKind::Lane(0), &[1; 5], 1).unwrap();
+    let recipe = airone_core::testing::encode(&[add(0, 0, 5)]);
+    let recipe = Block::compress(BlockKind::Recipe, &recipe, 1).unwrap();
+    let result = Group::from_blocks(&[plain, recipe]);
+    let error = result.err().unwrap().to_string();
+    assert!(error.contains("unknown operation"), "{error}");
+}

@@ -4,10 +4,10 @@
 use std::io::Write;
 
 use airone_core::{
-    Base, BaseId, Info, Mode, info, pack,
+    Base, BaseId, Info, Mode, info, pack, pack_patch,
     testing::{
-        Block, BlockKind, Codec, Group, GroupEntry, Header, Kind, Op, Segment, Step, Windows,
-        encode_group, encode_segments, write_footer,
+        Block, BlockKind, Codec, Content, Group, GroupEntry, Header, Kind, Op, Segment, Step,
+        Windows, encode_group, encode_segments, write_footer,
     },
     unpack, unpack_patch,
 };
@@ -306,4 +306,76 @@ pub fn try_apply(patch: &[u8], base: &[u8]) -> airone_core::Result<Vec<u8>> {
 
 pub fn apply_to(patch: &[u8], base: &mut dyn Base, out: &mut Vec<u8>) -> airone_core::Result<u64> {
     unpack_patch(&mut { patch }, base, out, None, &mut |_, _| Ok(()))
+}
+
+/// Two versions of a file. Their patch has every kind of operation, and segments on
+/// several levels.
+pub fn all_kinds() -> (Vec<u8>, Vec<u8>) {
+    let mut random = Random(41);
+    let text = random.text(12_000);
+    let table = random.bytes(6000);
+    let image = png(60, 40, 300);
+    let version = |text: &[u8], table: &[u8], extra: &[u8]| {
+        let inner = zip(&[("c.xml", text), ("d.png", &image), ("e.bin", table)]);
+        zip(&[
+            ("a.xml", &[extra, text].concat()),
+            ("b.zip", &inner),
+            ("noise.bin", &Random(42).bytes(3000)),
+            ("f.bin", extra),
+        ])
+    };
+    let mut new_table = table.clone();
+    for byte in new_table.iter_mut().step_by(30) {
+        *byte = byte.wrapping_add(3);
+    }
+    let new_text = [&text[..5000], b"something new", &text[5100..]].concat();
+    let base = version(&text, &table, b"old");
+    let extra = [JPEG, &png(50, 30, 200)].concat();
+    (base, version(&new_text, &new_table, &extra))
+}
+
+/// The number of the operation, for tests that need all of them.
+pub fn codes(ops: &[Op]) -> std::collections::BTreeSet<u8> {
+    let mut found = std::collections::BTreeSet::new();
+    for op in ops {
+        let (code, stream) = match op {
+            Op::Raw { .. } => (1, None),
+            Op::Deflate(d) => (2, Some(d)),
+            Op::Png { stream, .. } => (3, Some(stream)),
+            Op::Jpeg { .. } => (4, None),
+            Op::Copy { .. } => (5, None),
+            Op::Add { .. } => (6, None),
+        };
+        found.insert(code);
+        if let Some(Content::Nested(ops)) = stream.map(|d| &d.content) {
+            found.extend(codes(ops));
+        }
+    }
+    found
+}
+
+/// Makes a patch and tries it. `None` means that a patch is not possible.
+pub fn try_diff(base: &[u8], new: &[u8], mode: Mode) -> Option<Vec<u8>> {
+    let mut patch = Vec::new();
+    let mut last = 0;
+    let summary = pack_patch(base, new, &mut patch, mode, &mut |done| {
+        assert!(last <= done);
+        last = done;
+        Ok(())
+    })
+    .unwrap();
+    match summary {
+        None => {
+            assert!(patch.is_empty());
+            None
+        }
+        Some(summary) => {
+            assert_eq!(summary.original_size, new.len() as u64);
+            assert_eq!(summary.packed_size, patch.len() as u64);
+            assert_eq!(last, new.len() as u64);
+            info(&mut &patch[..]).unwrap();
+            assert!(try_apply(&patch, base).unwrap() == new);
+            Some(patch)
+        }
+    }
 }

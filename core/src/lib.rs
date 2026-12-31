@@ -5,9 +5,12 @@
 
 mod base;
 mod container;
+mod diff;
 mod emit;
 mod jpeg;
+mod long;
 mod pack;
+mod pack_patch;
 mod patch_group;
 mod plan;
 #[cfg(feature = "python")]
@@ -24,6 +27,7 @@ use std::{fmt, io};
 
 pub use base::{Base, BaseId};
 pub use pack::{Mode, Summary, pack};
+pub use pack_patch::pack_patch;
 pub use scan::is_supported;
 pub use unpack::{Info, base_id, info, unpack};
 pub use unpack_patch::unpack_patch;
@@ -90,6 +94,11 @@ pub mod limits {
     pub fn copied_bytes(size: u64) -> u64 {
         size.saturating_mul(16)
     }
+
+    /// Content of all streams in a file, for writing a patch.
+    pub const PATCH_CONTENT: usize = 2 << 30;
+    /// Size of both files, for writing a patch.
+    pub const PATCH_FILE: usize = 512 * MIB;
 
     /// COPY operations in a patch.
     pub fn copies(size: u64) -> u64 {

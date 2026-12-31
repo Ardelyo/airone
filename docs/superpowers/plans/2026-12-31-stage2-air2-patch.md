@@ -127,7 +127,7 @@ Error::NeedsBase(BaseId), Error::WrongBase(BaseId); Info.base: Option<BaseId>
 
 ### Task 5: Membuat patch
 
-**Files:** Create `core/src/{diff,pack_patch}.rs`, `core/examples/measure_patch.rs`; Test `core/tests/patch.rs`
+**Files:** Create `core/src/{diff,pack_patch}.rs`, `core/examples/measure_patch.rs`; Test `core/tests/patch_write.rs`
 
 **Interfaces — Produces:**
 ```rust
@@ -137,13 +137,13 @@ pub fn pack_patch(base: &[u8], new: &[u8], out: &mut dyn Write, mode: Mode,
 ```
 Ikuti *Cara memilih acuan* di desain dan `docs/research/air2/patch-prototype/det.rs`.
 
-- [ ] Tes bolak-balik: identik, file baru kosong, 1 byte, tidak berhubungan, terpotong, isi ditambah di depan/tengah/belakang; ZIP, DOCX di dalam ZIP, PDF, PNG, JPEG, GZIP 40 MiB
-- [ ] Tes ukuran: file identik → patch ≤ 250 byte. DOCX sintetis dengan satu kalimat berubah → ≤ 5% dari file
-- [ ] Tes cacat prototipe: file dasar ZIP `stored`, file baru `deflated` dengan isi acak 1 MiB yang sama → patch ≤ 10% dari file baru; begitu pula arah sebaliknya
-- [ ] Tes: GZIP yang butuh kerja melebihi batas → segmen mundur dibuang, patch tetap jadi dan terbuka
-- [ ] Tes: isi terbongkar > 2 GiB → `None`, tanpa memuat semuanya; hasil sama persis dengan 1 dan 4 thread
-- [ ] Implementasi; setiap grup dibuka ulang dan dicocokkan sebelum ditulis; commit
-- [ ] Ukur 80 pasangan segar, dua pasang 3GPP, dan satu `.tar.gz` ≥ 40 MB. Lulus kalau semua identik dan median Office ≤ 13%. Catat waktu dan memori membuat maupun membuka. **Kalau median > 13%, berhenti:** cari sebabnya dengan membandingkan per file ke prototipe, dan lapor ke pemilik kalau tetap tidak tercapai
+- [x] Tes bolak-balik: identik, file baru kosong, 1 byte, tidak berhubungan, terpotong, isi ditambah di depan/tengah/belakang; ZIP, DOCX di dalam ZIP, PDF, PNG, JPEG, GZIP 40 MiB
+- [x] Tes ukuran: file identik → patch ≤ 250 byte. DOCX sintetis dengan satu kalimat berubah → ≤ 5% dari file
+- [x] Tes cacat prototipe: file dasar ZIP `stored`, file baru `deflated` dengan isi acak 1 MiB yang sama → patch ≤ 10% dari file baru; begitu pula arah sebaliknya
+- [x] Tes: GZIP yang butuh kerja melebihi batas → segmen mundur dibuang, patch tetap jadi dan terbuka
+- [x] Tes: isi terbongkar > 2 GiB → `None`, tanpa memuat semuanya; hasil sama persis dengan 1 dan 4 thread
+- [x] Implementasi; setiap grup dibuka ulang dan dicocokkan sebelum ditulis; commit
+- [x] Ukur 80 pasangan segar, dua pasang 3GPP, dan satu `.tar.gz` ≥ 40 MB. Lulus kalau semua identik dan median Office ≤ 13%. Catat waktu dan memori membuat maupun membuka. **Kalau median > 13%, berhenti:** cari sebabnya dengan membandingkan per file ke prototipe, dan lapor ke pemilik kalau tetap tidak tercapai
 
 ### Task 6: Python, CLI, dan pilihan patch atau utuh
 

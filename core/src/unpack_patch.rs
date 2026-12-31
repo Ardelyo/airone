@@ -34,10 +34,7 @@ pub fn unpack_patch(
     check(base, &id)?;
 
     let mut windows = Windows::new(base, segments);
-    let mut copies = Copies {
-        count: limits::copies(id.size),
-        bytes: limits::copied_bytes(id.size),
-    };
+    let mut copies = Copies::new(id.size);
     let pool = thread_pool()?;
     let mut rebuilder = Rebuilder::default();
     let mut buf = Vec::new();
@@ -77,11 +74,18 @@ pub fn unpack_patch(
 
 /// What the COPY operations of a patch may still use.
 pub struct Copies {
-    pub count: u64,
-    pub bytes: u64,
+    count: u64,
+    bytes: u64,
 }
 
 impl Copies {
+    pub fn new(base_len: u64) -> Self {
+        Self {
+            count: limits::copies(base_len),
+            bytes: limits::copied_bytes(base_len),
+        }
+    }
+
     pub fn take(&mut self, ops: &[Op]) -> Result<()> {
         for op in ops {
             if let Op::Copy { len, .. } = op {

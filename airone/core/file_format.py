@@ -22,26 +22,27 @@ class AirFileFormat:
     def write(output_path, result: CompressionResult):
         """Write .air file"""
         with atomic_write(output_path) as f:
-            # 1. Prepare header
-            # For simplicity in Phase 1, we use a basic header format
-            # Magic + Version + Original Size + Compressed Size + Metadata Len
-            metadata_bytes = json.dumps(result.metadata).encode('utf-8')
-            metadata_len = len(metadata_bytes)
-            
-            # Pack: 4s H Q Q Q (4 bytes str, 2 bytes unshort, 8 bytes ullong x3)
-            # 4 + 2 + 8 + 8 + 8 = 30 bytes
-            header = struct.pack('<4sHQQQ', AirFileFormat.MAGIC, AirFileFormat.VERSION, 
-                                 result.original_size, len(result.compressed_data), metadata_len)
-            
-            # Pad header to HEADER_SIZE
-            padded_header = header.ljust(AirFileFormat.HEADER_SIZE, b'\0')
-            f.write(padded_header)
-            
-            # 2. Write metadata
-            f.write(metadata_bytes)
-            
-            # 3. Write data
+            f.write(AirFileFormat._start(result))
             f.write(result.compressed_data)
+
+    @staticmethod
+    def encode(result: CompressionResult) -> bytes:
+        """The content of the .air file"""
+        return AirFileFormat._start(result) + result.compressed_data
+
+    @staticmethod
+    def _start(result: CompressionResult) -> bytes:
+        """Header and metadata"""
+        # For simplicity in Phase 1, we use a basic header format
+        # Magic + Version + Original Size + Compressed Size + Metadata Len
+        metadata_bytes = json.dumps(result.metadata).encode('utf-8')
+
+        # Pack: 4s H Q Q Q (4 bytes str, 2 bytes unshort, 8 bytes ullong x3)
+        # 4 + 2 + 8 + 8 + 8 = 30 bytes
+        header = struct.pack('<4sHQQQ', AirFileFormat.MAGIC, AirFileFormat.VERSION,
+                             result.original_size, len(result.compressed_data),
+                             len(metadata_bytes))
+        return header.ljust(AirFileFormat.HEADER_SIZE, b'\0') + metadata_bytes
     
     @staticmethod
     def read(input_path):

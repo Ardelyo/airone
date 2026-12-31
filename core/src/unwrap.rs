@@ -33,15 +33,17 @@ pub enum ItemKind {
     },
 }
 
-/// Streams that cannot be rebuilt or would not get smaller are left out.
-pub fn unwrap_all(nodes: Vec<Node>, source: &[u8]) -> Vec<Item> {
+/// Streams that cannot be rebuilt are left out. Without `keep_large`, so are those that
+/// would not get smaller. A patch keeps them, because the older version may have
+/// similar content.
+pub fn unwrap_all(nodes: Vec<Node>, source: &[u8], keep_large: bool) -> Vec<Item> {
     nodes
         .into_par_iter()
-        .filter_map(|node| unwrap(node, source))
+        .filter_map(|node| unwrap(node, source, keep_large))
         .collect()
 }
 
-fn unwrap(node: Node, source: &[u8]) -> Option<Item> {
+fn unwrap(node: Node, source: &[u8], keep_large: bool) -> Option<Item> {
     let original = &source[node.range.clone()];
     match node.kind {
         NodeKind::Jpeg { memory_units } => {
@@ -73,16 +75,20 @@ fn unwrap(node: Node, source: &[u8]) -> Option<Item> {
                 Some(png) => png.chunks.iter().map(|c| c.len()).sum::<usize>() - 6,
                 None => original.len() - trailer,
             };
-            let children = unwrap_all(children, &content);
-            let stored_len = if children.is_empty() {
-                compressed_len(&content)
-            } else {
-                // Together, because many small files only become smaller that way
-                let mut lanes: [Vec<u8>; LANES] = Default::default();
-                emit::operations(&content, &children, lane, &mut lanes);
-                lanes.iter().map(|lane| compressed_len(lane)).sum()
+            let children = unwrap_all(children, &content, keep_large);
+            let stored_len = || {
+                if children.is_empty() {
+                    compressed_len(&content)
+                } else {
+                    // Together, because many small files only become smaller that way
+                    let mut lanes: [Vec<u8>; LANES] = Default::default();
+                    emit::operations(&content, &children, lane, &mut lanes);
+                    lanes.iter().map(|lane| compressed_len(lane)).sum()
+                }
             };
-            if !is_worth_it(stored_len, content.len(), corrections.len(), stream_len) {
+            if !keep_large
+                && !is_worth_it(stored_len(), content.len(), corrections.len(), stream_len)
+            {
                 return None;
             }
             Some(Item {

@@ -30,10 +30,10 @@ impl Group {
         for (block, data) in blocks.iter().zip(decompressed) {
             match block.kind {
                 BlockKind::Lane(lane) => lanes[usize::from(lane)].append(&mut data?),
-                _ => recipe = data?,
+                _ => recipe = data?, // `next_group` lets no other kind through
             }
         }
-        let ops = recipe::parse(&recipe, std::array::from_fn(|i| lanes[i].len()))?;
+        let ops = recipe::parse(&recipe, std::array::from_fn(|i| lanes[i].len()), None)?;
         Ok(Self { lanes, ops })
     }
 }
@@ -50,7 +50,8 @@ struct LongStream {
 }
 
 impl Rebuilder {
-    /// Returns the output of every operation. Stops soon after the first failure.
+    /// Returns the output of every operation; nothing for a COPY, because its bytes
+    /// are not in the group. Stops soon after the first failure.
     pub fn rebuild<'a>(
         &mut self,
         pool: &rayon::ThreadPool,
@@ -76,7 +77,7 @@ impl Rebuilder {
         if let [Op::Deflate(d)] = &group.ops[..]
             && d.part != Part::Whole
         {
-            let output = self.long_part(d, &mut unused).map(Cow::Owned);
+            let output = self.long_part(pool, d, &mut unused).map(Cow::Owned);
             return rayon::iter::once(output).collect();
         }
         self.long_stream = None;
@@ -84,7 +85,12 @@ impl Rebuilder {
         pool.install(|| tasks.par_iter().map(Task::run).collect())
     }
 
-    fn long_part(&mut self, d: &Deflate, unused: &mut Unused) -> Result<Vec<u8>> {
+    fn long_part<'a>(
+        &mut self,
+        pool: &rayon::ThreadPool,
+        d: &'a Deflate,
+        unused: &mut Unused<'a>,
+    ) -> Result<Vec<u8>> {
         // Taken out, so that a failure ends the stream
         let mut stream = match (d.part.continues(), self.long_stream.take()) {
             (false, _) => LongStream {
@@ -95,10 +101,8 @@ impl Rebuilder {
             (true, None) => return damaged("a long stream has no beginning"),
         };
         let corrections = take(unused, CORRECTION_LANE, d.correction_len);
-        let Content::Lane(lane) = d.content else {
-            return damaged("a long stream is nested");
-        };
-        let content = take(unused, lane, d.content_len);
+        let content = assign_content(d, unused);
+        let content = &pool.install(|| content.collect())?;
         let mut output = recreate(&mut stream.processor, content, corrections, d.stream_len)?;
         stream.adler.write_slice(content);
         if d.adler {
@@ -122,6 +126,7 @@ fn take<'a>(unused: &mut Unused<'a>, lane: u8, len: usize) -> &'a [u8] {
 
 /// An operation with the data it works on.
 enum Task<'a> {
+    Copy,
     Raw(&'a [u8]),
     Deflate(DeflateTask<'a>),
     Png {
@@ -152,7 +157,11 @@ enum TaskContent<'a> {
 fn assign<'a>(ops: &'a [Op], unused: &mut Unused<'a>) -> Vec<Task<'a>> {
     ops.iter()
         .map(|op| match op {
-            Op::Raw { lane, len } => Task::Raw(take(unused, *lane, *len)),
+            Op::Copy { .. } => Task::Copy,
+            // `PatchHead::decode` has added the window
+            Op::Raw { lane, len } | Op::Add { lane, len, .. } => {
+                Task::Raw(take(unused, *lane, *len))
+            }
             Op::Deflate(d) => Task::Deflate(assign_deflate(d, unused)),
             Op::Png {
                 zlib_header,
@@ -179,18 +188,35 @@ fn assign<'a>(ops: &'a [Op], unused: &mut Unused<'a>) -> Vec<Task<'a>> {
 fn assign_deflate<'a>(d: &'a Deflate, unused: &mut Unused<'a>) -> DeflateTask<'a> {
     DeflateTask {
         corrections: take(unused, CORRECTION_LANE, d.correction_len),
-        content: match &d.content {
-            Content::Lane(lane) => TaskContent::Lane(take(unused, *lane, d.content_len)),
-            Content::Nested(ops) => TaskContent::Nested(assign(ops, unused)),
-        },
+        content: assign_content(d, unused),
         stream_len: d.stream_len,
         adler: d.adler,
+    }
+}
+
+fn assign_content<'a>(d: &'a Deflate, unused: &mut Unused<'a>) -> TaskContent<'a> {
+    match &d.content {
+        Content::Lane(lane) => TaskContent::Lane(take(unused, *lane, d.content_len)),
+        Content::Nested(ops) => TaskContent::Nested(assign(ops, unused)),
+    }
+}
+
+impl<'a> TaskContent<'a> {
+    fn collect(&self) -> Result<Cow<'a, [u8]>> {
+        match self {
+            TaskContent::Lane(data) => Ok(Cow::Borrowed(data)),
+            TaskContent::Nested(tasks) => {
+                let parts: Result<Vec<_>> = tasks.par_iter().map(Task::run).collect();
+                Ok(Cow::Owned(parts?.concat()))
+            }
+        }
     }
 }
 
 impl<'a> Task<'a> {
     fn run(&self) -> Result<Cow<'a, [u8]>> {
         match self {
+            Task::Copy => Ok(Cow::Borrowed(&[])),
             Task::Raw(data) => Ok(Cow::Borrowed(data)),
             Task::Deflate(stream) => Ok(Cow::Owned(stream.run()?)),
             Task::Png {
@@ -212,13 +238,7 @@ impl<'a> Task<'a> {
 
 impl DeflateTask<'_> {
     fn run(&self) -> Result<Vec<u8>> {
-        let content: Cow<[u8]> = match &self.content {
-            TaskContent::Lane(data) => Cow::Borrowed(data),
-            TaskContent::Nested(tasks) => {
-                let parts: Result<Vec<_>> = tasks.par_iter().map(Task::run).collect();
-                Cow::Owned(parts?.concat())
-            }
-        };
+        let content = self.content.collect()?;
         let mut processor = RecreateStreamProcessor::new();
         let mut output = recreate(&mut processor, &content, self.corrections, self.stream_len)?;
         if self.adler {

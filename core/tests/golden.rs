@@ -23,7 +23,15 @@ fn old_files_can_still_be_read() {
     }
 }
 
-/// Only for a new version of the format: `cargo test --test golden -- --ignored`
+#[test]
+fn old_patches_can_still_be_read() {
+    let read = |name| fs::read(path(name)).unwrap();
+    let patch = read("new.zip.air");
+    assert!(try_apply(&patch, &read("base.zip")).unwrap() == read("new.zip"));
+}
+
+/// Only for a new version of the format:
+/// `cargo test --test golden write_golden_files -- --ignored`
 #[test]
 #[ignore]
 fn write_golden_files() {
@@ -48,5 +56,17 @@ fn write_golden_files() {
         fs::write(path(name), &original).unwrap();
         let packed = try_pack(&original, Mode::Small).unwrap();
         fs::write(path(&format!("{name}.air")), packed).unwrap();
+    }
+}
+
+/// Only for a new version of the format:
+/// `cargo test --test golden write_golden_patch -- --ignored`
+#[test]
+#[ignore]
+fn write_golden_patch() {
+    let (base, new) = all_kinds();
+    let patch = try_diff(&base, &new, Mode::Small).unwrap();
+    for (name, data) in [("base.zip", base), ("new.zip", new), ("new.zip.air", patch)] {
+        fs::write(path(name), data).unwrap();
     }
 }

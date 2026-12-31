@@ -2,7 +2,7 @@
 
 use crate::{
     Result, damaged, limits,
-    varint::{get_byte, get_len, put},
+    varint::{get, get_byte, get_len, get_signed, put, put_signed},
 };
 
 pub const LANES: usize = 8;
@@ -15,6 +15,8 @@ const RAW: u8 = 1;
 const DEFLATE: u8 = 2;
 const PNG: u8 = 3;
 const JPEG: u8 = 4;
+const COPY: u8 = 5;
+const ADD: u8 = 6;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Op {
@@ -33,6 +35,26 @@ pub enum Op {
         output_len: usize,
         memory_units: usize,
     },
+    /// Bytes of the base file. Only in patches, and only at the top level.
+    Copy {
+        from: u64,
+        len: u64,
+    },
+    /// Bytes of a lane, each plus one of the window, modulo 256. Only in patches.
+    Add {
+        lane: u8,
+        from: usize,
+        len: usize,
+    },
+}
+
+/// What the groups of a patch can refer to.
+#[derive(Debug, Clone, Copy)]
+pub struct Reference {
+    /// Size of the base file.
+    pub base: u64,
+    /// Size of the window of this group.
+    pub window: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -68,13 +90,15 @@ impl Part {
 }
 
 impl Op {
-    pub fn output_len(&self) -> usize {
-        match self {
-            Op::Raw { len, .. } => *len,
+    pub fn output_len(&self) -> u64 {
+        let len = match self {
+            Op::Raw { len, .. } | Op::Add { len, .. } => *len,
             Op::Deflate(d) => d.stream_len + if d.adler { 4 } else { 0 },
             Op::Png { chunks, .. } => chunks.iter().map(|len| len + 12).sum(),
             Op::Jpeg { output_len, .. } => *output_len,
-        }
+            Op::Copy { len, .. } => return *len,
+        };
+        len as u64
     }
 
     /// The part of a long stream that this operation holds.
@@ -88,11 +112,20 @@ impl Op {
 
 pub fn encode(ops: &[Op]) -> Vec<u8> {
     let mut out = Vec::new();
-    ops.iter().for_each(|op| encode_op(&mut out, op));
+    let (mut copied_to, mut added_to) = (0, 0);
+    for op in ops {
+        encode_op(&mut out, op, &mut added_to);
+        if let Op::Copy { from, len } = *op {
+            put_signed(&mut out, from.wrapping_sub(copied_to) as i64);
+            put(&mut out, len);
+            copied_to = from.wrapping_add(len);
+        }
+    }
     out
 }
 
-fn encode_op(out: &mut Vec<u8>, op: &Op) {
+/// `added_to` is where the last ADD ended.
+fn encode_op(out: &mut Vec<u8>, op: &Op, added_to: &mut usize) {
     match op {
         Op::Raw { lane, len } => {
             out.extend_from_slice(&[RAW, *lane]);
@@ -100,7 +133,7 @@ fn encode_op(out: &mut Vec<u8>, op: &Op) {
         }
         Op::Deflate(d) => {
             out.push(DEFLATE);
-            encode_deflate(out, d);
+            encode_deflate(out, d, added_to);
         }
         Op::Png {
             zlib_header,
@@ -111,7 +144,7 @@ fn encode_op(out: &mut Vec<u8>, op: &Op) {
             out.extend_from_slice(zlib_header);
             put(out, chunks.len() as u64);
             chunks.iter().for_each(|&len| put(out, len as u64));
-            encode_deflate(out, stream);
+            encode_deflate(out, stream, added_to);
         }
         Op::Jpeg {
             lepton_len,
@@ -123,10 +156,18 @@ fn encode_op(out: &mut Vec<u8>, op: &Op) {
             put(out, *output_len as u64);
             put(out, *memory_units as u64);
         }
+        Op::Add { lane, from, len } => {
+            out.extend_from_slice(&[ADD, *lane]);
+            put_signed(out, *from as i64 - *added_to as i64);
+            put(out, *len as u64);
+            *added_to = from.wrapping_add(*len);
+        }
+        // Its numbers depend on the copy before
+        Op::Copy { .. } => out.push(COPY),
     }
 }
 
-fn encode_deflate(out: &mut Vec<u8>, d: &Deflate) {
+fn encode_deflate(out: &mut Vec<u8>, d: &Deflate, added_to: &mut usize) {
     let nested = matches!(d.content, Content::Nested(_));
     out.push(u8::from(d.adler) | u8::from(nested) << 1 | (d.part as u8) << 2);
     put(out, d.content_len as u64);
@@ -136,7 +177,7 @@ fn encode_deflate(out: &mut Vec<u8>, d: &Deflate) {
         Content::Lane(lane) => out.push(*lane),
         Content::Nested(ops) => {
             put(out, ops.len() as u64);
-            ops.iter().for_each(|op| encode_op(out, op));
+            ops.iter().for_each(|op| encode_op(out, op, added_to));
         }
     }
 }
@@ -149,6 +190,9 @@ struct Usage {
     streams: usize,
     operations: usize,
     jpeg_memory: u64,
+    reference: Option<Reference>,
+    /// Where the last ADD ended in the window.
+    added_to: u64,
 }
 
 impl Usage {
@@ -170,6 +214,14 @@ impl Usage {
         Ok(())
     }
 
+    fn operation(&mut self) -> Result<()> {
+        self.operations += 1;
+        if self.operations > limits::OPERATIONS {
+            return damaged("a recipe has too many operations");
+        }
+        Ok(())
+    }
+
     fn stream(&mut self) -> Result<()> {
         self.streams += 1;
         if self.streams > limits::STREAMS {
@@ -181,12 +233,36 @@ impl Usage {
 
 /// Reads the recipe of a group whose lanes have these lengths, and checks all of
 /// it before anything is built. The result is not empty, because a block never is.
-pub fn parse(mut data: &[u8], lane_lens: [usize; LANES]) -> Result<Vec<Op>> {
-    let mut usage = Usage::default();
+/// `reference` is given if the group belongs to a patch.
+pub fn parse(
+    mut data: &[u8],
+    lane_lens: [usize; LANES],
+    reference: Option<Reference>,
+) -> Result<Vec<Op>> {
+    let mut usage = Usage {
+        reference,
+        ..Usage::default()
+    };
     let mut ops = Vec::new();
+    let mut copied_to = 0;
     while !data.is_empty() {
+        if let (Some(Reference { base, .. }), COPY) = (reference, data[0]) {
+            data = &data[1..];
+            usage.operation()?;
+            let from = u64::checked_add_signed(copied_to, get_signed(&mut data)?);
+            let len = get(&mut data)?;
+            let end = from.and_then(|from| from.checked_add(len));
+            match (from, end) {
+                (Some(from), Some(end)) if len > 0 && end <= base => {
+                    ops.push(Op::Copy { from, len });
+                    copied_to = end;
+                }
+                _ => return damaged("a copy is outside of the older version"),
+            }
+            continue;
+        }
         let op = parse_op(&mut data, &mut usage, 1)?;
-        usage.build(op.output_len())?;
+        usage.build(op.output_len() as usize)?;
         ops.push(op);
     }
     if usage.lanes != lane_lens {
@@ -202,12 +278,9 @@ fn parse_op(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<Op> {
     if depth > limits::DEPTH {
         return damaged("a recipe is nested too deeply");
     }
-    usage.operations += 1;
-    if usage.operations > limits::OPERATIONS {
-        return damaged("a recipe has too many operations");
-    }
+    usage.operation()?;
     let code = get_byte(data)?;
-    if code != RAW {
+    if code != RAW && code != ADD {
         usage.stream()?;
     }
     match code {
@@ -219,6 +292,24 @@ fn parse_op(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<Op> {
             }
             usage.take(lane, len)?;
             Ok(Op::Raw { lane, len })
+        }
+        ADD if let Some(Reference { window, .. }) = usage.reference => {
+            let lane = get_content_lane(data)?;
+            let from = u64::checked_add_signed(usage.added_to, get_signed(data)?);
+            let len = get_len(data)?;
+            let end = from.and_then(|from| from.checked_add(len as u64));
+            match (from, end) {
+                (Some(from), Some(end)) if len > 0 && end <= window as u64 => {
+                    usage.take(lane, len)?;
+                    usage.added_to = end;
+                    Ok(Op::Add {
+                        lane,
+                        from: from as usize,
+                        len,
+                    })
+                }
+                _ => damaged("an addition is outside of the window"),
+            }
         }
         DEFLATE => Ok(Op::Deflate(parse_deflate(data, usage, depth)?)),
         PNG => {
@@ -292,7 +383,7 @@ fn parse_deflate(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<De
     let stream_len = get_len(data)?;
     if stream_len == 0
         || (adler && matches!(part, Part::First | Part::Middle))
-        || (part != Part::Whole && (nested || depth > 1))
+        || (part != Part::Whole && (depth > 1 || nested && usage.reference.is_none()))
     {
         return damaged("invalid stream recipe");
     }
@@ -308,7 +399,7 @@ fn parse_deflate(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<De
         let mut total = 0;
         for _ in 0..count {
             let op = parse_op(data, usage, depth + 1)?;
-            total += op.output_len();
+            total += op.output_len() as usize;
             if total > content_len {
                 break;
             }
@@ -316,6 +407,10 @@ fn parse_deflate(data: &mut &[u8], usage: &mut Usage, depth: usize) -> Result<De
         }
         if total != content_len {
             return damaged("nested operations do not match their stream");
+        }
+        let is_plain = |op: &Op| matches!(op, Op::Raw { .. } | Op::Add { .. });
+        if part != Part::Whole && !ops.iter().all(is_plain) {
+            return damaged("a long stream has streams inside");
         }
         Content::Nested(ops)
     } else {

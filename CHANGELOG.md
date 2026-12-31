@@ -11,6 +11,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **AIR2 format for PDF, ZIP, Office, GZIP and JPEG files.** On 190 public files (195 MB) the result was 65.9% of the original size, or 61.1% with `--mode small`; before it was 87.4%. Every part is rebuilt and compared before it is written. The format is specified in `docs/format/air2.md`.
 - The Rust core in `core/`, an optional package that reads and writes AIR2. Without it, these files are compressed as before, with a warning.
 - `airone compress --mode small`, and `airone decompress --max-output BYTES` for files from strangers. The limit also holds for files that lie about their size. Files stored with a strategy that has no such limit are refused: some JSON files, and images and PDFs from older versions.
+- **`--base` for sending only the changes since an older version**, in `airone compress`, `airone decompress`, and the Python API. On 33 pairs of public Word, Excel and PowerPoint files the changes were 10.8% of the new file (median), and the whole file 73%. If the changes are not clearly smaller, the whole file is stored, with a `StoredWholeWarning`. The older version is recognised by its SHA-256; a wrong one gives a `BaseFileError` before anything is written.
 - `airone decompress` also opens files written by `StreamingCompressor`.
 - The progress bar shows the real progress of AIR2 files.
 
@@ -33,6 +34,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - LSH signatures overflowed on NumPy 2 and lost precision on NumPy 1.
 
 ### Changed
+- PDF, ZIP, Office, GZIP and JPEG files are also tried with the general compressors if those come close to AIR2, and the smallest result is kept.
 - Brotli 1.2.0 or newer is required, because older versions cannot limit the output.
 - Python 3.9 is now the minimum. Version 3.8 was listed but already failed to import.
 - Files from older versions open with an `IntegrityWarning`, because they have no checksum. Old gradient files get a stronger warning: the restored image may not be identical to the original.

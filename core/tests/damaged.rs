@@ -5,7 +5,7 @@ use std::io::Write;
 use airone_core::{
     Error, Mode, limits,
     testing::{
-        Block, BlockKind, Codec, Content, Deflate, GroupEntry, Header, Op, Part, encode,
+        Block, BlockKind, Codec, Content, Deflate, GroupEntry, Header, Kind, Op, Part, encode,
         write_footer,
     },
     unpack,
@@ -112,6 +112,7 @@ impl Parts {
     /// `output_lens` are the lengths for the index.
     fn write(&self, output_lens: &[u64]) -> Vec<u8> {
         let header = Header {
+            kind: Kind::File,
             original_size: self.size,
             max_content: self.max_content,
         };
@@ -120,19 +121,26 @@ impl Parts {
         let mut output_position = 0;
         for (i, group) in self.groups.iter().enumerate() {
             let output_len = output_lens.get(i).copied().unwrap_or(0);
+            let blocks: Vec<_> = group
+                .iter()
+                .map(|(kind, data)| match kind {
+                    BlockKind::Skippable(kind) => skippable(*kind, data.len()),
+                    _ => Block::compress(*kind, data, 1).unwrap(),
+                })
+                .collect();
+            let skipped = blocks
+                .iter()
+                .take_while(|block| matches!(block.kind, BlockKind::Skippable(_)))
+                .map(|block| block.data.len() + 24);
+            let position = out.len() + skipped.sum::<usize>();
             entries.push(GroupEntry {
-                position: out.len() as u64,
+                position: position as u64,
                 output_position,
                 output_len,
                 entry_point: i as u64,
             });
             output_position += output_len;
-            for (kind, data) in group {
-                Block::compress(*kind, data, 1)
-                    .unwrap()
-                    .write(&mut out)
-                    .unwrap();
-            }
+            blocks.iter().for_each(|b| b.write(&mut out).unwrap());
         }
         let position = out.len() as u64;
         write_footer(&mut out, position, &entries, &self.sha256).unwrap();
@@ -483,4 +491,55 @@ fn a_block_is_exactly_one_small_zstd_frame() {
     ] {
         assert!(block(bad).decompress().is_err());
     }
+}
+
+#[test]
+fn blocks_to_skip_are_only_allowed_after_the_header() {
+    let mut parts = Parts::new(2, &[(0, vec![7, 7])], &[Op::Raw { lane: 0, len: 2 }]);
+    parts.sha256 = Sha256::digest([7, 7]).into();
+    // Their hash is checked, but not what they contain
+    let extra = |kind, len| (BlockKind::Skippable(kind), vec![1; len]);
+    parts.groups[0].insert(0, extra(128, 0));
+    parts.groups[0].insert(1, extra(255, limits::SKIPPABLE - 2 * 24));
+    let file = parts.write(&[2]);
+    assert_eq!(try_unpack(&file).unwrap(), [7, 7]);
+    let mut changed = file.clone();
+    changed[32 + 24 + 24 + 5] ^= 1;
+    assert!(try_unpack(&changed).is_err());
+    parts.groups[0][1].1.push(1);
+    assert!(parts.error().contains("too large"));
+
+    let last = parts.groups[0].len();
+    for at in [1, last - 2] {
+        let mut parts = parts.clone();
+        parts.groups[0].drain(..2);
+        parts.groups[0].insert(at, extra(128, 5));
+        assert!(parts.error().contains("does not belong here"));
+    }
+}
+
+#[test]
+fn unknown_kinds_of_blocks_and_files_are_errors() {
+    let file = try_pack(b"some text", Mode::Standard).unwrap();
+    let hash = |file: &mut Vec<u8>, from: usize, to: usize, skip: usize| {
+        let mut hash = twox_hash::XxHash64::with_seed(0);
+        std::hash::Hasher::write(&mut hash, &file[from..from + 16.min(to - from)]);
+        std::hash::Hasher::write(&mut hash, &file[from + skip..to]);
+        std::hash::Hasher::finish(&hash).to_le_bytes()
+    };
+    for kind in [0, 6, 127] {
+        let mut file = file.clone();
+        file[32] = kind;
+        let end = 32 + 24 + u32::from_le_bytes(file[40..44].try_into().unwrap()) as usize;
+        let sum = hash(&mut file, 32, end, 24);
+        file[48..56].copy_from_slice(&sum);
+        let error = try_unpack(&file).unwrap_err().to_string();
+        assert!(error.contains("block"), "{error}");
+    }
+    let mut unknown = file;
+    unknown[5] = 2;
+    let sum = hash(&mut unknown, 0, 24, 16);
+    unknown[24..32].copy_from_slice(&sum);
+    let error = try_unpack(&unknown).unwrap_err().to_string();
+    assert!(error.contains("newer version"), "{error}");
 }

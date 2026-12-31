@@ -126,7 +126,7 @@ fn every_format_comes_back() {
     let mut random = Random(13);
     let text = random.text(200_000);
     let changed = insert(&text, 100_000, b"something new");
-    let photo = [&JPEG[..], b"trailer"].concat();
+    let photo = [JPEG, b"trailer"].concat();
     let pairs = [
         (gzip(&text), gzip(&changed)),
         (

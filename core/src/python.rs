@@ -7,6 +7,7 @@ use pyo3::{
     create_exception,
     exceptions::{PyException, PyValueError},
     prelude::*,
+    pybacked::PyBackedBytes,
     types::{PyBytes, PyDict},
 };
 
@@ -172,15 +173,7 @@ fn pack(
     mode: &str,
     progress: Option<Py<PyAny>>,
 ) -> PyResult<u64> {
-    let mode = match mode {
-        "standard" => Mode::Standard,
-        "small" => Mode::Small,
-        _ => {
-            return Err(PyValueError::new_err(
-                "mode must be \"standard\" or \"small\"",
-            ));
-        }
-    };
+    let mode = parse_mode(mode)?;
     py.detach(|| {
         let mut out = BufWriter::with_capacity(BUFFER, Output(out));
         let progress = &mut |done| report(progress.as_ref(), done, size);
@@ -189,6 +182,40 @@ fn pack(
         out.flush()?;
         Ok(summary.packed_size)
     })
+}
+
+/// Write `new` to `out` as the changes to `base`; both are bytes. Returns the size of
+/// the patch, or None if the limits of the format do not allow one. Then nothing has
+/// been written. The other arguments are like those of `pack`.
+#[pyfunction]
+#[pyo3(signature = (base, new, out, mode = "standard", progress = None))]
+fn pack_patch(
+    py: Python,
+    base: PyBackedBytes,
+    new: PyBackedBytes,
+    out: Py<PyAny>,
+    mode: &str,
+    progress: Option<Py<PyAny>>,
+) -> PyResult<Option<u64>> {
+    let mode = parse_mode(mode)?;
+    py.detach(|| {
+        let mut out = BufWriter::with_capacity(BUFFER, Output(out));
+        let size = new.len() as u64;
+        let progress = &mut |done| report(progress.as_ref(), done, size);
+        let summary = crate::pack_patch(&base, &new, &mut out, mode, progress)?;
+        out.flush()?;
+        Ok(summary.map(|summary| summary.packed_size))
+    })
+}
+
+fn parse_mode(mode: &str) -> PyResult<Mode> {
+    match mode {
+        "standard" => Ok(Mode::Standard),
+        "small" => Ok(Mode::Small),
+        _ => Err(PyValueError::new_err(
+            "mode must be \"standard\" or \"small\"",
+        )),
+    }
 }
 
 /// Restore the AIR2 file `src` to `out` and return the original size. What was
@@ -233,6 +260,15 @@ fn info<'py>(py: Python<'py>, src: Py<PyAny>) -> PyResult<Bound<'py, PyDict>> {
     Ok(dict)
 }
 
+/// Size and SHA-256 (in hexadecimal) of the base file that an AIR2 file needs, or None
+/// if it is not a patch.
+#[pyfunction]
+fn base_id(py: Python, src: Py<PyAny>) -> PyResult<Option<(u64, String)>> {
+    let src = &mut BufReader::with_capacity(1 << 16, Source(src));
+    let id = py.detach(|| crate::base_id(src))?;
+    Ok(id.as_ref().map(describe))
+}
+
 /// Whether a file that starts with these bytes (at least 1029) should become AIR2.
 #[pyfunction]
 fn is_supported(start: &[u8]) -> bool {
@@ -255,7 +291,10 @@ fn airone_core(m: &Bound<PyModule>) -> PyResult<()> {
     m.add("DamagedError", m.py().get_type::<DamagedError>())?;
     m.add("BaseError", m.py().get_type::<BaseError>())?;
     m.add("TooLargeError", m.py().get_type::<TooLargeError>())?;
+    m.add("PATCH_FILE_LIMIT", crate::limits::PATCH_FILE)?;
     m.add_function(wrap_pyfunction!(pack, m)?)?;
+    m.add_function(wrap_pyfunction!(pack_patch, m)?)?;
+    m.add_function(wrap_pyfunction!(base_id, m)?)?;
     m.add_function(wrap_pyfunction!(unpack, m)?)?;
     m.add_function(wrap_pyfunction!(info, m)?)?;
     m.add_function(wrap_pyfunction!(original_size, m)?)?;

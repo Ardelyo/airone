@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import shutil
 import tempfile
+import time
 import warnings
 from dataclasses import dataclass
 from typing import Optional
@@ -32,6 +33,7 @@ from airone.exceptions import (
     CoreMissingWarning,
     DecompressionError,
     IntegrityWarning,
+    StoredWholeWarning,
     VerificationError,
 )
 from airone.strategy.registry import StrategyRegistry
@@ -84,6 +86,11 @@ def _strategy_of(metadata: dict) -> str:
     return "traditional_zstd"
 
 
+# Changes to an older version are used if they are smaller than this part of the
+# original, or than this part of the whole file as AirOne stores it otherwise.
+_SMALL_PATCH = 0.2
+_WORTHWHILE_PATCH = 0.8
+
 # Redrawing a gradient runs a PNG encoder, and its bytes depend on the zlib
 # build of the machine. A file that is exact here could be unreadable elsewhere,
 # so the strategy only opens files that older versions wrote.
@@ -115,6 +122,14 @@ def _check_restored(raw_data: bytes, container: dict, strategy_name: str) -> Opt
     raise DecompressionError(
         "The restored data does not match the original file. "
         "The .air file is damaged, so nothing was written."
+    )
+
+
+def _warn_stored_whole(reason: str) -> None:
+    warnings.warn(
+        f"{reason}, so the whole file was stored. It opens without the older version.",
+        StoredWholeWarning,
+        stacklevel=4,
     )
 
 
@@ -166,6 +181,7 @@ class CompressionOrchestrator:
         input_path: str,
         output_path: str,
         progress: Optional[air2.Progress] = None,
+        base: Optional[str] = None,
     ) -> CompressionResult:
         """
         Compress *input_path* → *output_path* (.air).
@@ -173,7 +189,13 @@ class CompressionOrchestrator:
 
         PDF, ZIP, Office, GZIP and JPEG files become AIR2 files. For these,
         *progress* is called with the number of bytes that are done and their total.
+
+        *base* is an older version of any type of file. If the changes are clearly
+        smaller than the whole file, only they are stored, and *base* is needed again
+        to open the result. Its ``metadata`` then has ``base_path`` and ``base_size``.
         """
+        if base is not None:
+            return self._compress_changes(base, input_path, output_path, progress)
         if self._use_air2 and air2.supports(input_path):
             if air2.is_available():
                 return air2.compress_file(input_path, output_path, self._config.mode, progress)
@@ -246,18 +268,67 @@ class CompressionOrchestrator:
 
         return best_result
 
+    def _compress_changes(
+        self,
+        base: str,
+        input_path: str,
+        output_path: str,
+        progress: Optional[air2.Progress],
+    ) -> CompressionResult:
+        if air2.is_same_file(base, output_path):
+            raise CompressionError(
+                f"{output_path} is the older version, which is needed to open the result. "
+                "Choose another output path."
+            )
+        started = time.perf_counter()
+        mode = self._config.mode
+        patch = air2.make_patch(base, input_path, mode, progress)
+        if isinstance(patch, str):
+            result = self.compress_file(input_path, output_path, progress)
+            _warn_stored_whole(patch)
+            return result
+
+        size = os.path.getsize(input_path)
+        if len(patch) > _SMALL_PATCH * size:
+            # The older version is a burden, so it has to be worth it
+            with tempfile.TemporaryDirectory(prefix="airone-") as folder:
+                whole = os.path.join(folder, "whole.air")
+                result = self.compress_file(input_path, whole, progress)
+                if len(patch) > _WORTHWHILE_PATCH * os.path.getsize(whole):
+                    with open(whole, "rb") as src, atomic_write(output_path) as out:
+                        shutil.copyfileobj(src, out)
+                    _warn_stored_whole("The versions differ too much")
+                    return result
+        with atomic_write(output_path) as out:
+            out.write(patch)
+        return CompressionResult(
+            compressed_data=b"",
+            original_size=size,
+            compressed_size=len(patch),
+            strategy_name=f"air2_patch_{mode}",
+            execution_time=time.perf_counter() - started,
+            metadata={"base_path": base, "base_size": os.path.getsize(base)},
+        )
+
     def decompress_file(
         self,
         input_path: str,
         output_path: str,
         progress: Optional[air2.Progress] = None,
+        base: Optional[str] = None,
+        replace_base: bool = True,
     ) -> int:
         """
         Decompress *input_path* (.air) → *output_path*.
         Returns the number of bytes written.
 
-        The content decides how the file is read. *progress* is only used for AIR2 files.
+        The content decides how the file is read. *progress* is only used for AIR2 files,
+        and *base* only for those that hold the changes to an older version: it is that
+        version, or a folder that contains it. Unless *replace_base*, it is an error if
+        the result would replace that version.
         """
+        if base is not None and not replace_base:
+            air2.check_output(output_path, base)
         with open(input_path, "rb") as src:
             if not src.seekable():
                 # A pipe can be read only once, but its type has to be known first
@@ -265,11 +336,15 @@ class CompressionOrchestrator:
                     copy = os.path.join(folder, "input.air")
                     with open(copy, "wb") as fh:
                         shutil.copyfileobj(src, fh)
-                    return self.decompress_file(copy, output_path, progress)
+                    return self.decompress_file(
+                        copy, output_path, progress, base, replace_base
+                    )
             magic = src.read(10)
             src.seek(0)
             if magic.startswith(air2.MAGIC):
-                return air2.decompress(src, output_path, self._config.max_output, progress)
+                return air2.decompress(
+                    src, output_path, self._config.max_output, progress, base, replace_base
+                )
         if magic == StreamingCompressor.MAGIC:
             return StreamingCompressor().decompress_file(
                 input_path, output_path, max_output=self._config.max_output

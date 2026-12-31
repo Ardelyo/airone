@@ -43,7 +43,7 @@ fn main() {
         args.remove(0);
     }
     println!("old\tnew\tfull\tpatch\tmake_s\tmake_mib\tapply_s\tapply_mib\twork\tresult\tfile");
-    for pair in args.chunks_exact(2) {
+    for pair in args.as_chunks::<2>().0 {
         let (old, new) = (fs::read(&pair[0]).unwrap(), fs::read(&pair[1]).unwrap());
         // A new peak, if the system allows that
         let reset = || fs::write("/proc/self/clear_refs", "5");

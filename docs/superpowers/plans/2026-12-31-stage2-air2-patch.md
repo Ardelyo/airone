@@ -147,7 +147,7 @@ Ikuti *Cara memilih acuan* di desain dan `docs/research/air2/patch-prototype/det
 
 ### Task 6: Python, CLI, dan pilihan patch atau utuh
 
-**Files:** Modify `core/src/python.rs`, `airone/core/air2.py`, `airone/{api,exceptions}.py`, `airone/orchestrator/orchestrator.py`, `airone/cli/commands/{compress,decompress}.py`; Test `tests/test_air2_patch.py`
+**Files:** Modify `core/src/python.rs`, `airone/core/air2.py`, `airone/{api,exceptions}.py`, `airone/orchestrator/orchestrator.py`, `airone/cli/commands/{compress,decompress}.py`; Test `tests/test_air2_base.py`
 
 **Interfaces — Produces:**
 ```python
@@ -165,14 +165,14 @@ airone.exceptions.StoredWholeWarning(AirOneWarning)
 ```
 `strategy_name` = `air2_patch_standard` atau `air2_patch_small`; `metadata` memuat `base_path` dan `base_size` untuk baris `Needs`. Orkestrator menerapkan *Aturan memilih*: patch dan file utuh dibuat di file sementara, lalu yang terpilih dipindahkan.
 
-- [ ] Tes: bolak-balik lewat API dan CLI, `--base` file dan folder saat membuka (tidak masuk ke subfolder); folder saat membuat ditolak; keluaran CLI sama dengan desain
-- [ ] Tes aturan memilih: patch ≤ 20% langsung dipakai; dua teks besar yang tidak berhubungan disimpan utuh dan terbuka tanpa `--base`; file dasar kosong; file 512 MiB + 1 dengan batas yang dikecilkan lewat tes
-- [ ] Tes: tanpa `--base`, dan dengan file dasar yang salah → pesan memuat ukuran dan SHA-256; file tujuan yang sudah ada tidak berubah
-- [ ] Tes: `compress` dengan keluaran = `--base`, juga lewat symlink → ditolak; `decompress` tanpa `-o` yang jatuh di file dasar → ditolak; dengan `-o` eksplisit → berhasil
-- [ ] Tes: patch yang mengaku berukuran di atas batas bawaan → ditolak kecuali `--max-output` diberi; tidak pernah terjadi pada pasangan yang diukur
-- [ ] Tes *Review Focus* yang belum tercakup di atas
-- [ ] Tes: inti tidak terpasang + `--base` → kesalahan `CORE_MISSING`, bukan diam-diam memakai cara lama
-- [ ] Implementasi; `pytest` lulus di Python 3.9 dan 3.13; ruff dan mypy bersih; commit
+- [x] Tes: bolak-balik lewat API dan CLI, `--base` file dan folder saat membuka (tidak masuk ke subfolder); folder saat membuat ditolak; keluaran CLI sama dengan desain
+- [x] Tes aturan memilih: patch ≤ 20% langsung dipakai; dua teks besar yang tidak berhubungan disimpan utuh dan terbuka tanpa `--base`; file dasar kosong; file 512 MiB + 1 dengan batas yang dikecilkan lewat tes
+- [x] Tes: tanpa `--base`, dan dengan file dasar yang salah → pesan memuat ukuran dan SHA-256; file tujuan yang sudah ada tidak berubah
+- [x] Tes: `compress` dengan keluaran = `--base`, juga lewat symlink → ditolak; `decompress` tanpa `-o` yang jatuh di file dasar → ditolak; dengan `-o` eksplisit → berhasil
+- [x] Tes: patch yang mengaku berukuran di atas batas bawaan → ditolak kecuali `--max-output` diberi; tidak pernah terjadi pada pasangan yang diukur
+- [x] Tes *Review Focus* yang belum tercakup di atas
+- [x] Tes: inti tidak terpasang + `--base` → kesalahan `CORE_MISSING`, bukan diam-diam memakai cara lama
+- [x] Implementasi; `pytest` lulus di Python 3.9 dan 3.13; ruff dan mypy bersih; commit
 
 ### Task 7: Putuskan perintah 6 (selisih kecil)
 

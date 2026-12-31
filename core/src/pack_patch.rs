@@ -71,13 +71,13 @@ pub fn pack_patch(
     }
 
     // Jumping back in a stream means reading it again from its beginning
-    let Some(windows) = [true, false]
-        .into_iter()
-        .map(|jump| draft.windows(jump))
-        .find(|windows| windows.can_be_read(base))
-    else {
-        return Ok(None);
-    };
+    let mut windows = draft.windows(true);
+    if !windows.can_be_read(base, &mut || progress(0))? {
+        windows = draft.windows(false);
+        if !windows.can_be_read(base, &mut || progress(0))? {
+            return Ok(None);
+        }
+    }
     let mut packed = Vec::new();
     let done = draft.write(&windows, &pool, mode, &mut packed, progress)?;
     if !done {
@@ -525,7 +525,7 @@ impl<'a> Draft<'a> {
         let mut done = 0;
         for i in 0..self.groups.len() {
             let range = &plan.ranges[i];
-            let window = windows.get(range.clone())?;
+            let window = windows.get(range.clone(), &mut || progress(done as u64))?;
             // Without the streams that cannot be written, one after the other
             loop {
                 let pieces = &self.groups[i].pieces;
@@ -666,9 +666,15 @@ struct Plan {
 }
 
 impl Plan {
-    fn can_be_read(&self, mut base: &[u8]) -> bool {
+    fn can_be_read(&self, mut base: &[u8], check: &mut dyn FnMut() -> Result<()>) -> Result<bool> {
         let mut windows = Windows::new(&mut base, self.segments.clone());
-        self.ranges.iter().all(|r| windows.get(r.clone()).is_ok())
+        for range in &self.ranges {
+            match windows.get(range.clone(), check) {
+                Err(Error::Damaged(_)) => return Ok(false),
+                result => result?,
+            };
+        }
+        Ok(true)
     }
 }
 

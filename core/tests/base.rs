@@ -12,7 +12,7 @@ use common::*;
 fn read(base: &[u8], segments: &[Segment]) -> airone_core::Result<(Vec<u8>, u64)> {
     let mut source = base;
     let mut windows = Windows::new(&mut source, segments.to_vec());
-    let window = windows.get(0..segments.len())?.to_vec();
+    let window = windows.get(0..segments.len(), &mut || Ok(()))?.to_vec();
     Ok((window, windows.work()))
 }
 
@@ -144,13 +144,13 @@ fn a_moving_window_has_the_same_content() {
     let mut windows = Windows::new(&mut source, segments.clone());
     let ranges = [0..0, 0..3, 2..3, 3..9, 9..9, 12..12, 14..30, 14..30, 29..40];
     for range in ranges {
-        let window = windows.get(range.clone()).unwrap();
+        let window = windows.get(range.clone(), &mut || Ok(())).unwrap();
         assert!(
             window == &all[end(range.start)..end(range.end)],
             "{range:?}"
         );
     }
-    let mut check = |range| windows.get(range).unwrap_err().to_string();
+    let mut check = |range| windows.get(range, &mut || Ok(())).unwrap_err().to_string();
     assert!(check(28..40).contains("invalid place"));
     assert!(check(29..39).contains("invalid place"));
     assert!(check(29..41).contains("invalid place"));
@@ -191,7 +191,36 @@ fn work_is_counted_as_the_format_says() {
     assert_eq!(work(std::slice::from_ref(&a)), parent + 10 + BLOCK);
     assert_eq!(work(&[a.clone(), b]), parent + 25 + 2 * BLOCK);
     let other = part(&[direct], 0, 10);
-    assert_eq!(work(&[a.clone(), other, a]), 2 * parent + 30 + 3 * BLOCK);
+    assert_eq!(
+        work(&[a.clone(), other, a.clone()]),
+        2 * parent + 30 + 3 * BLOCK
+    );
+    // In the outer stream itself: that does not help to read what is inside, or the
+    // other way round
+    let direct = part(&nested[..1], 0, 10);
+    assert_eq!(work(&[direct.clone(), a.clone()]), parent + 20 + 2 * BLOCK);
+    let list = [&direct, &a, &a, &direct, &a].map(Clone::clone);
+    assert_eq!(work(&list), 2 * parent + 50 + 5 * BLOCK);
+}
+
+#[test]
+fn reading_can_be_stopped() {
+    let mut base = EMPTY_BLOCKS.repeat(2 * MIB);
+    base.extend(stored(b"x", true));
+    let segments = vec![part(&[step(0, base.len())], 0, 1)];
+    let mut source = &base[..];
+    let mut windows = Windows::new(&mut source, segments);
+    let mut calls = 0;
+    let mut stop = || {
+        calls += 1;
+        match calls {
+            5 => Err(std::io::Error::other("stop").into()),
+            _ => Ok(()),
+        }
+    };
+    let error = windows.get(0..1, &mut stop).unwrap_err().to_string();
+    assert!(error.contains("stop"), "{error}");
+    assert_eq!(windows.work() >> 24, 5);
 }
 
 #[test]
@@ -201,7 +230,10 @@ fn work_without_a_result_is_limited() {
         let started = std::time::Instant::now();
         let mut source = base;
         let mut windows = Windows::new(&mut source, segments.to_vec());
-        let error = windows.get(0..segments.len()).unwrap_err().to_string();
+        let error = windows
+            .get(0..segments.len(), &mut || Ok(()))
+            .unwrap_err()
+            .to_string();
         assert!(windows.work() <= limits::base_work(base.len() as u64) + (1 << 15));
         let ns_per_unit = started.elapsed().as_nanos() as f64 / windows.work() as f64;
         println!("{error}: {:?}, {ns_per_unit:.2} ns/unit", started.elapsed());
@@ -273,10 +305,10 @@ fn a_window_is_limited() {
     let half = bytes(0, 32 * MIB as u64);
     let mut source = &base[..];
     let mut windows = Windows::new(&mut source, vec![half.clone(), half, bytes(0, 1)]);
-    windows.get(0..2).unwrap();
+    windows.get(0..2, &mut || Ok(())).unwrap();
     assert!(
         windows
-            .get(0..3)
+            .get(0..3, &mut || Ok(()))
             .unwrap_err()
             .to_string()
             .contains("too large")

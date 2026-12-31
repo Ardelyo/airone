@@ -59,7 +59,7 @@ impl PatchHead {
         let len = self.content_len() + self.recipe_len;
         let plain = match codec {
             Codec::Stored if data.len() == len => data.to_vec(),
-            Codec::Zstd if is_plain_frame(data, len, limits::PATCH_FRAME) => {
+            Codec::Zstd if is_plain_frame(data, len, len..=limits::PATCH_FRAME) => {
                 match decompress(data, window, len) {
                     Some(plain) => plain,
                     None => return damaged("a group cannot be decompressed"),

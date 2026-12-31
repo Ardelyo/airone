@@ -290,7 +290,7 @@ fn patch_groups_have_rules() {
         std::io::Write::write_all(&mut encoder, data).unwrap();
         encoder.finish().unwrap()
     };
-    let plain = [&base[..50_000], &[0, 0, 0xd0, 0x86, 3]].concat();
+    let plain = [&base[..50_000], &[1, 0, 0xd0, 0x86, 3]].concat();
     let plain = &plain[..good.groups[0].original_len as usize];
 
     let cannot = "cannot be decompressed";
@@ -309,6 +309,18 @@ fn patch_groups_have_rules() {
         })
         .contains(cannot)
     );
+    // A window for the whole group, or not every decoder can read the frame
+    assert!(
+        with(&|b| {
+            b.data.truncate(head);
+            b.data.extend(frame(plain, 15));
+        })
+        .contains(cannot)
+    );
+    let mut same = good.clone();
+    same.groups[0].data.truncate(head);
+    same.groups[0].data.extend(frame(plain, 16));
+    assert!(try_apply(&same.write(), &base).unwrap() == base[..50_000]);
     assert!(with(&|b| b.data.truncate(b.data.len() - 1)).contains(cannot));
     assert!(with(&|b| b.data.push(0)).contains(cannot));
     assert!(with(&|b| b.codec = Codec::Stored).contains(cannot));
@@ -389,7 +401,7 @@ fn the_window_of_a_png_is_used() {
     let mut source = &old[..];
     let segments = [part(&path, 0, rows)];
     let mut windows = airone_core::testing::Windows::new(&mut source, segments.to_vec());
-    let new = windows.get(0..1).unwrap().to_vec();
+    let new = windows.get(0..1, &mut || Ok(())).unwrap().to_vec();
     let ops = vec![raw(new.len())];
     let patch = Patch::new(&old, &new, &segments, &[(0..1, &[(0, &new)], ops)]);
     assert!(try_apply(&patch.write(), &old).unwrap() == new);
@@ -516,6 +528,20 @@ fn additions_have_rules() {
         },
     };
     assert!(one(vec![png], 5).contains("invalid PNG"));
+
+    // The operations inside of a fourth stream would have depth 5
+    let around = |content| Content::Nested(vec![Op::Deflate(stream(Part::Whole, content))]);
+    let three = |content| {
+        let Content::Nested(ops) = around(around(around(content))) else {
+            unreachable!()
+        };
+        one(ops, 5)
+    };
+    let too_deep = "nested too deeply";
+    assert!(!three(Content::Nested(vec![add(0, 0, 5)])).contains(too_deep));
+    assert!(!three(around(Content::Lane(0))).contains(too_deep));
+    assert!(three(around(Content::Nested(vec![add(0, 0, 5)]))).contains(too_deep));
+    assert!(three(around(Content::Nested(vec![raw(5)]))).contains(too_deep));
 
     // Not in files without a base
     let plain = Block::compress(BlockKind::Lane(0), &[1; 5], 1).unwrap();

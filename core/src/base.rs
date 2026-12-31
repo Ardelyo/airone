@@ -59,7 +59,7 @@ pub fn check(base: &mut dyn Base, id: &BaseId) -> Result<()> {
     let mut buf = vec![0; 1 << 20];
     let mut at = 0;
     while at < id.size {
-        let len = buf.len().min((id.size - at) as usize);
+        let len = (buf.len() as u64).min(id.size - at) as usize;
         base.read_at(&mut buf[..len], at)?;
         sha256.update(&buf[..len]);
         at += len as u64;
@@ -190,16 +190,25 @@ pub fn parse_segments(data: &[u8]) -> Result<(BaseId, Vec<Segment>)> {
 }
 
 /// Counts what reading the base file costs, in the way that the format defines.
-struct Work {
-    used: u64,
+struct Work<'a> {
+    used: &'a mut u64,
     limit: u64,
+    /// Is called from time to time, and can stop the work.
+    check: &'a mut dyn FnMut() -> Result<()>,
 }
 
-impl Work {
+impl Work<'_> {
+    /// About 0.1 seconds.
+    const BETWEEN_CHECKS: u64 = 1 << 24;
+
     fn add(&mut self, amount: u64) -> Result<()> {
-        self.used = self.used.saturating_add(amount);
-        if self.used > self.limit {
+        let before = *self.used;
+        *self.used = before.saturating_add(amount);
+        if *self.used > self.limit {
             return damaged("reading the older version takes too much work");
+        }
+        if *self.used / Self::BETWEEN_CHECKS != before / Self::BETWEEN_CHECKS {
+            (self.check)()?;
         }
         Ok(())
     }
@@ -217,7 +226,8 @@ pub struct Windows<'a> {
     path: Vec<Step>,
     parents: Vec<Vec<u8>>,
     open: Option<Stream>,
-    work: Work,
+    work: u64,
+    work_limit: u64,
 }
 
 impl<'a> Windows<'a> {
@@ -229,7 +239,7 @@ impl<'a> Windows<'a> {
                 Some(*end)
             })
             .collect();
-        let limit = limits::base_work(base.size());
+        let work_limit = limits::base_work(base.size());
         Self {
             base,
             segments,
@@ -239,7 +249,8 @@ impl<'a> Windows<'a> {
             path: Vec::new(),
             parents: Vec::new(),
             open: None,
-            work: Work { used: 0, limit },
+            work: 0,
+            work_limit,
         }
     }
 
@@ -248,19 +259,24 @@ impl<'a> Windows<'a> {
     }
 
     pub fn work(&self) -> u64 {
-        self.work.used
+        self.work
     }
 
     pub fn is_over_limit(&self) -> bool {
-        self.work.used > self.work.limit
+        self.work > self.work_limit
     }
 
     fn end(&self, segment: usize) -> u64 {
         segment.checked_sub(1).map_or(0, |i| self.ends[i])
     }
 
-    /// The content of these segments.
-    pub fn get(&mut self, range: Range<usize>) -> Result<&[u8]> {
+    /// The content of these segments. `check` is called from time to time and can stop
+    /// everything.
+    pub fn get(
+        &mut self,
+        range: Range<usize>,
+        check: &mut dyn FnMut() -> Result<()>,
+    ) -> Result<&[u8]> {
         if range.start < self.range.start
             || range.end < self.range.end
             || range.start > range.end
@@ -279,16 +295,21 @@ impl<'a> Windows<'a> {
         self.range = range.clone();
         self.window.reserve_exact(len as usize - self.window.len());
         for i in next..range.end {
-            self.read(i)?;
+            self.read(i, check)?;
         }
         Ok(&self.window)
     }
 
     /// Appends a segment to the window.
-    fn read(&mut self, index: usize) -> Result<()> {
+    fn read(&mut self, index: usize, check: &mut dyn FnMut() -> Result<()>) -> Result<()> {
+        let work = &mut Work {
+            used: &mut self.work,
+            limit: self.work_limit,
+            check,
+        };
         let segment = &self.segments[index];
         let Some((step, around)) = segment.path.split_last() else {
-            self.work.add(segment.len)?;
+            work.add(segment.len)?;
             let start = self.window.len();
             self.window.resize(start + segment.len as usize, 0);
             self.base.read_at(&mut self.window[start..], segment.from)?;
@@ -306,10 +327,10 @@ impl<'a> Windows<'a> {
                 self.parents.truncate(same);
                 for (i, &parent) in around.iter().enumerate().skip(self.parents.len()) {
                     let source = &mut source(self.base, &self.parents, i);
-                    let mut stream = Stream::open(parent, source, &mut self.work)?;
+                    let mut stream = Stream::open(parent, source, work)?;
                     let room = limits::PARENTS - self.parents.iter().map(Vec::len).sum::<usize>();
                     let mut content = Vec::new();
-                    stream.read(room as u64 + 1, Some(&mut content), source, &mut self.work)?;
+                    stream.read(room as u64 + 1, Some(&mut content), source, work)?;
                     if content.len() > room {
                         return damaged("a stream with parts inside is too long");
                     }
@@ -318,13 +339,13 @@ impl<'a> Windows<'a> {
                 }
                 self.path.clone_from(&segment.path);
                 let source = &mut source(self.base, &self.parents, around.len());
-                Stream::open(*step, source, &mut self.work)?
+                Stream::open(*step, source, work)?
             }
         };
         let source = &mut source(self.base, &self.parents, around.len());
         let skip = segment.from - stream.position;
-        let skipped = stream.read(skip, None, source, &mut self.work)?;
-        let read = stream.read(segment.len, Some(&mut self.window), source, &mut self.work)?;
+        let skipped = stream.read(skip, None, source, work)?;
+        let read = stream.read(segment.len, Some(&mut self.window), source, work)?;
         if skipped + read != skip + segment.len {
             return damaged("a part goes on after the end of its stream");
         }

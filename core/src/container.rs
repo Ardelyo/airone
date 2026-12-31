@@ -1,6 +1,9 @@
 //! Header, blocks, footer and trailer.
 
-use std::io::{self, Read, Write};
+use std::{
+    io::{self, Read, Write},
+    ops::RangeInclusive,
+};
 
 use twox_hash::XxHash64;
 
@@ -132,7 +135,7 @@ impl Block {
         }
         let len = self.original_len as usize;
         match zstd::bulk::decompress(&self.data, len) {
-            Ok(data) if data.len() == len && is_plain_frame(&self.data, len, limits::BLOCK) => {
+            Ok(data) if data.len() == len && is_plain_frame(&self.data, len, 0..=limits::BLOCK) => {
                 Ok(data)
             }
             _ => damaged("a block cannot be decompressed"),
@@ -211,19 +214,19 @@ impl Block {
 
 /// Whether `data` is exactly one zstd frame for `len` bytes, with a window that every
 /// decoder accepts. The library also takes several frames and frames to skip.
-pub fn is_plain_frame(data: &[u8], len: usize, max_window: usize) -> bool {
+pub fn is_plain_frame(data: &[u8], len: usize, windows: RangeInclusive<usize>) -> bool {
     let &[0x28, 0xb5, 0x2f, 0xfd, descriptor, next, ..] = data else {
         return false;
     };
     let single_segment = descriptor & 0x20 != 0;
     let window = if single_segment {
-        len
+        len as u64
     } else {
-        let base = 1usize << (10 + (next >> 3));
-        base + base / 8 * usize::from(next & 7)
+        let base = 1u64 << (10 + (next >> 3));
+        base + base / 8 * u64::from(next & 7)
     };
     let names_dictionary = descriptor & 3 != 0;
-    window <= max_window
+    (*windows.start() as u64..=*windows.end() as u64).contains(&window)
         && !names_dictionary
         && zstd::zstd_safe::find_frame_compressed_size(data) == Ok(data.len())
 }

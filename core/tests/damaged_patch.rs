@@ -73,7 +73,7 @@ impl Parts {
         let mut source = base;
         let mut windows = Windows::new(&mut source, segments);
         let (head, frame) = PatchHead::read(&block).unwrap();
-        let window = windows.get(head.segments.clone()).unwrap();
+        let window = windows.get(head.segments.clone(), &mut || Ok(())).unwrap();
         let ops = head
             .decode(block.codec, frame, window, base.len() as u64)
             .unwrap()

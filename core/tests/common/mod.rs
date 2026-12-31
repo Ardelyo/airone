@@ -238,7 +238,7 @@ impl Patch {
             for (lane, data) in *lanes {
                 group.lanes[usize::from(*lane)] = data.to_vec();
             }
-            let window = windows.get(range.clone()).unwrap();
+            let window = windows.get(range.clone(), &mut || Ok(())).unwrap();
             encode_group(&group, range.clone(), window, 9).unwrap()
         });
         Self {

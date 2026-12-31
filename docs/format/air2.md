@@ -44,8 +44,8 @@ Trailer       16 bytes; nothing follows it
 | 1 | u8 | Lane number; 0 for all other kinds |
 | 2 | u8 | Codec: 0 = stored, 1 = zstd. 2 is reserved for xz |
 | 3 | u8 | 0 |
-| 4 | u32 | Original length, 1 byte to 4 MiB |
-| 8 | u32 | Stored length: equal to the original length for codec 0, smaller for codec 1 |
+| 4 | u32 | Original length, 1 byte to 4 MiB; for kind 5 see [Patch group](#patch-group) |
+| 8 | u32 | Stored length: equal to the original length for codec 0, smaller for codec 1; for kind 5 see [Patch group](#patch-group) |
 | 12 | u32 | 0 |
 | 16 | u64 | XXH64 (seed 0) of bytes 0–15 followed by the stored bytes |
 | 24 | | Stored bytes |
@@ -80,7 +80,7 @@ The footer block contains:
 
 - varint: number of groups
 - per group, four varints: position of its first block in the AIR2 file, position
-  of its output in the original, length of its output, and the number of the
+  of its output in the original, length of its output, and the number (from 0) of the
   group where reading can start (its own number, or the first group of the long
   stream it continues)
 - 32 bytes: SHA-256 of the original file
@@ -159,7 +159,8 @@ anything.
 
 ### Base block
 
-Kind 4, codec 0 or 1. It lists parts of the base file, the segments.
+Kind 4, codec 0 or 1. It lists parts of the base file, the segments. They are numbered
+from 0, in the order of the list. Each has at most 64 MiB, whether a group uses it or not.
 
 | Type | Meaning |
 |---|---|
@@ -220,8 +221,12 @@ and is at most 128 more than the original length.
 
 The *window* of a group is the content of its segments, joined. ADD operations refer to
 it, and the zstd frame uses it as a raw prefix: matches may refer to it as if it came directly before the group. The frame
-names no dictionary, and its own window has at most 128 MiB. Neither the first segment
-nor the end (first segment plus number) ever moves back from one group to the next.
+names no dictionary. Its own window has at least the original length and at most 128 MiB:
+decoders differ in whether a frame can refer to the prefix from behind its own window.
+
+Neither the first segment nor the end (first segment plus number) ever moves back from one
+group to the next, and the end is at most the number of segments. That also holds for
+groups that use none.
 
 ### Limits of a patch
 
@@ -248,8 +253,18 @@ size of the base file.
 
 A stream stays open until a segment is in another stream or starts before the end of the
 previous segment in it; then it is read again from its beginning. Segments without depth
-do not close it. The streams around it are read to their end, and again only from the
-first level that differs. A reader may do less, but it counts like this.
+do not close it.
+
+The streams around it are read to their end. For the next segment with depth they are read
+again only from the first level on which the streams *around* the two segments differ, or
+on which only one of them has a stream around it. The stream that a segment is in counts
+separately from the streams around segments: reading the one never saves reading the
+other. A reader may do less, but it counts like this.
+
+An example without the cost of blocks: stream A has 1,000 bytes of content, and stream C
+in it 10. Segments with the first 10 bytes of A, C, C, A, C cost 10 + (1,000 + 10) + 10 +
+10 + (1,000 + 10). The third starts before the end of the second, so C is read again, but A
+is kept. The fourth has no stream around it, so for the fifth A is read in full again.
 
 ## Limits
 
@@ -279,6 +294,9 @@ step. These limits hold for every whole stream and for every part of a long one:
 
 The last limit is there because empty blocks take time without taking steps.
 
+An operation that is not inside another one has depth 1. All kinds count, also RAW and ADD:
+in four DEFLATE operations inside each other, the innermost takes its content from a lane.
+
 A JPEG operation is limited by the length of its JPEG, because a Lepton file of a few
 hundred bytes can describe a huge empty image:
 
@@ -302,7 +320,9 @@ There is no limit on the original size. A program that opens files from stranger
 should set one, because a small file can describe a very large original. It should
 also set a time limit: the limits above bound the memory and the work per group, but a
 file made for that purpose can still need about ten seconds of processor time for each
-group. The hashes detect damage; they do not prove who made the file.
+group. For patches, reading the base file comes on top: up to about 10 nanoseconds per
+unit of work. That is a minute for a base file of 100 MB, and one group can use all of it.
+The hashes detect damage; they do not prove who made the file.
 
 ## DEFLATE recipe, version 1
 

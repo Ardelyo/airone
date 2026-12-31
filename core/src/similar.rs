@@ -149,6 +149,7 @@ fn regions(places: &Places, new: &[u8]) -> Vec<Region> {
 
         at = at.min(new.len());
         let gap = at - last.new;
+        compared += 2 * gap;
         let mut forward = Extent::default();
         for i in 0..gap.min(old.len() - last.old) {
             forward.step(i + 1, old[last.old + i] == new[last.new + i]);
@@ -161,14 +162,15 @@ fn regions(places: &Places, new: &[u8]) -> Vec<Region> {
         }
         let (mut before, mut after) = (forward.len, backward.len);
         if before + after > gap {
-            // Both claim some bytes. Cut where the sum is best
+            // Both claim some bytes. Cut where the sum is best, and as late as possible:
+            // the next step then does not look at a long run again
             let overlap = before + after - gap;
             let (start, mut score, mut best, mut cut) = (before - overlap, 0, 0, 0);
             for i in 0..overlap {
                 let byte = new[last.new + start + i];
                 score += isize::from(old[last.old + start + i] == byte);
                 score -= isize::from(old[place - after + i] == byte);
-                if score > best {
+                if score >= best {
                     (best, cut) = (score, i + 1);
                 }
             }
@@ -378,6 +380,21 @@ mod tests {
         let found = check(&old, &new);
         let covered: usize = found.iter().map(|region| region.len).sum();
         assert!(covered >= 25_000 && found.len() <= 3, "{found:?}");
+    }
+
+    /// Runs that are longer than the old ones, like more silence or white pixels. They
+    /// took minutes when every step looked at the whole run.
+    #[test]
+    fn longer_runs_are_fast() {
+        let started = std::time::Instant::now();
+        for period in [1, 3, 14, 700] {
+            let run: Vec<u8> = noise(period).into_iter().cycle().take(2 << 20).collect();
+            let old = [&noise(5000), &run[..1 << 20], &noise(3000)].concat();
+            let new = [b"other", &noise(5000)[..], &run, &noise(3000)].concat();
+            let covered: usize = check(&old, &new).iter().map(|region| region.len).sum();
+            assert!(covered >= 1 << 20, "{period}: {covered}");
+        }
+        assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
     }
 
     #[test]

@@ -46,7 +46,7 @@ pub fn unpack_patch(
             Next::Footer(footer) => break footer,
         };
         let (head, data) = PatchHead::read(&block)?;
-        let window = windows.get(head.segments.clone())?;
+        let window = windows.get(head.segments.clone(), &mut || output.report())?;
         let group = head.decode(block.codec, data, window, id.size)?;
         drop(block);
         copies.take(&group.ops)?;

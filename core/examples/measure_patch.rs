@@ -31,7 +31,7 @@ fn work(patch: &[u8], mut base: &[u8]) -> f64 {
             return windows.work() as f64 / id.size as f64;
         }
         let (head, _) = PatchHead::read(&block).unwrap();
-        windows.get(head.segments).unwrap();
+        windows.get(head.segments, &mut || Ok(())).unwrap();
     }
 }
 

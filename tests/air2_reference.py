@@ -252,6 +252,7 @@ def read_patch(patch, base):
         lane_lens = [numbers.varint() for _ in range(8)]
         numbers.varint()
         data = stored[numbers.at :]
+        assert first + count <= len(segments)
         view = window(base, segments[first : first + count])
         if codec:
             dictionary = _dictionary(view)
